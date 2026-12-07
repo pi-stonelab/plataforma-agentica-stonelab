@@ -131,7 +131,9 @@ def esperadas_pelo_cargo(cargo):
             or regra.area in ficha.areas_permitidas
         )
         and set(ficha.categorias_dados) <= regra.categorias_dado
-        and all(integracoes.conector(integracao).configurado() for integracao in ficha.integracoes)
+        and (any if ficha.integracoes_alternativas else all)(
+            integracoes.conector(integracao).configurado() for integracao in ficha.integracoes
+        )
     }
 
 

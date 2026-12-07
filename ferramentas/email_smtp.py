@@ -6,9 +6,11 @@ desligado: o `enviar_email` responde que o envio não está configurado e não m
 Segurança:
 - Fora do localhost a conexão é sempre cifrada (STARTTLS ou SSL) e o certificado é conferido. Servidor que
   não oferece STARTTLS não recebe nada: não há volta para texto puro, e a senha nunca vai sem TLS.
-- O remetente é fixo (`EMAIL_REMETENTE`). O destinatário vem do cadastro, ou de `EMAIL_DESTINO_TESTE`, e é
-  sempre um endereço só. O funcionário que confirmou aparece no nome ("Ana via Stone") e no "responder para"
-  (Reply-To): o lojista responde a ele, e o envio continua pela conta da plataforma.
+- Na conta da plataforma o remetente é fixo (`EMAIL_REMETENTE`). O destinatário vem do cadastro (lojista ou colega), do
+  endereço que a pessoa digitou e conferiu, e é sempre um endereço só. O funcionário que
+  confirmou aparece no nome ("Ana via Stone") e no "responder para" (Reply-To): quem recebe responde a ele, e o envio
+  continua pela conta da plataforma. No SMTP próprio, no Gmail e no Outlook (`integracoes/envio_de_email.py`) a mensagem
+  é a mesma, mas o remetente é a conta da pessoa e não há "responder para".
 - Erros e logs levam só a etapa e o tipo da falha: nada de host, usuário, senha, endereço ou texto.
 - Falha antes de a mensagem seguir vira `EnvioIndisponivel` (nada foi enviado). Falha depois de o texto ir ao
   servidor, sem resposta dele, vira `EfeitoIncerto`: o e-mail pode ter saído.
@@ -20,25 +22,27 @@ Teste manual com um endereço seu (com `MODO_TERMINAL=1`):
 """
 
 import argparse
+import ipaddress
 import logging
 import os
 import re
 import secrets
 import smtplib
+import socket
 import ssl
 import unicodedata
 from contextlib import suppress
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.message import EmailMessage
 from email.utils import format_datetime, formataddr
 
 from mock import falhas
 
-from ferramentas import mascara
 from ferramentas.base import EfeitoIncerto, ErroFerramenta
 
 logger = logging.getLogger(__name__)
+_resolver = socket.getaddrinfo  # os testes trocam: a suíte não consulta DNS de verdade
 
 SEGURANCAS = ("starttls", "ssl", "nenhuma")
 PORTA_PADRAO = {"starttls": 587, "ssl": 465, "nenhuma": 1025}
@@ -55,8 +59,8 @@ ENDERECO_RE = re.compile(r"[^@\s,;<>()\"']+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+")
 HOST_RE = re.compile(r"[A-Za-z0-9.-]+|[0-9A-Fa-f:]+")
 PORTA_RE = re.compile(r"[0-9]{1,5}")  # só dígitos ASCII: "²" passa no isdigit e quebra no int
 NOME_EXIBIDO = "Stone"
-PREFIXO_TESTE = "[TESTE] "
-AVISO_TESTE = "Mensagem de teste. Destinatário original no cadastro: "
+TOPOS_RESERVADOS = frozenset({"example", "test", "invalid", "localhost"})
+DOMINIOS_DE_EXEMPLO = ("example.com", "example.net", "example.org")
 ASSUNTO_DO_TESTE_MANUAL = "Teste de envio da Plataforma Agêntica"
 CORPO_DO_TESTE_MANUAL = "Se este e-mail chegou, o envio por SMTP da plataforma está funcionando."
 
@@ -82,7 +86,7 @@ class ConfiguracaoSmtp:
     remetente: str
     usuario: str = ""
     senha: str = field(default="", repr=False)  # fora do repr: um log da configuração não leva a senha
-    destino_teste: str = ""
+    somente_rede_publica: bool = False  # SMTP que a pessoa digitou: recusa servidor de rede privada (SSRF), a cada conexão
 
 
 # Só letras: com dígito, um id como MSG-A12345678901 passaria pela máscara de texto livre como se fosse CPF.
@@ -92,6 +96,14 @@ TAMANHO_DO_ID = 12
 
 def endereco_valido(texto):
     return isinstance(texto, str) and ENDERECO_RE.fullmatch(texto) is not None
+
+
+def endereco_de_exemplo(endereco):
+    """True se o domínio é reservado para exemplo (RFC 2606): o e-mail não chega a ninguém."""
+    dominio = endereco.rpartition("@")[2].lower().rstrip(".")
+    if dominio.rpartition(".")[2] in TOPOS_RESERVADOS:
+        return True
+    return any(dominio == reservado or dominio.endswith("." + reservado) for reservado in DOMINIOS_DE_EXEMPLO)
 
 
 def _sem_categoria(texto, categorias):
@@ -117,10 +129,8 @@ MENSAGEM_ASSUNTO_INVALIDO = "O assunto deve ter uma linha só."
 MENSAGEM_CORPO_INVALIDO = "O corpo tem um caractere inválido."
 
 
-def descricao_do_envio(ambiente=os.environ):
+def descricao_do_envio():
     """Por onde o e-mail saiu, para o terminal mostrar a quem confirmou."""
-    if ambiente.get("EMAIL_DESTINO_TESTE", "").strip():
-        return "enviado por SMTP ao destino de teste"
     return "enviado por SMTP"
 
 
@@ -160,10 +170,7 @@ def configuracao(ambiente=os.environ):
         raise _invalida("EMAIL_SMTP_USUARIO")
     if not senha.isascii():
         raise _invalida("EMAIL_SMTP_SENHA")
-    destino_teste = ambiente.get("EMAIL_DESTINO_TESTE", "").strip()
-    if destino_teste and not endereco_valido(destino_teste):
-        raise _invalida("EMAIL_DESTINO_TESTE")
-    return ConfiguracaoSmtp(host, porta, seguranca, remetente, usuario, senha, destino_teste)
+    return ConfiguracaoSmtp(host, porta, seguranca, remetente, usuario, senha)
 
 
 def exigir_configuracao(ambiente=os.environ):
@@ -174,13 +181,14 @@ def exigir_configuracao(ambiente=os.environ):
     return config
 
 
-def enviar(para, assunto, corpo, config, funcionario=None):
-    """Envia um e-mail de texto puro e devolve o id dele (como `MSG-KBTQXWRMFZHD`).
+def montar(para, assunto, corpo, config, funcionario=None):
+    """Valida e monta o e-mail de texto puro: devolve `(mensagem, id)` (id como `MSG-KBTQXWRMFZHD`).
 
-    `para` é o endereço do cadastro. Com `config.destino_teste`, a mensagem vai para ele, com o aviso
-    de teste. `funcionario` ({"nome", "email"}, de quem confirmou) vira o nome exibido e o Reply-To; sem ele,
-    ou com e-mail inválido, a mensagem sai só com o remetente da plataforma.
-    Levanta `EnvioIndisponivel` (nada saiu) ou `EfeitoIncerto` (pode ter saído)."""
+    É a mesma mensagem para todas as formas de envio (SMTP da plataforma, SMTP próprio, Gmail e Outlook): só `enviar`
+    a entrega por SMTP, e Gmail e Outlook mandam `mensagem.as_bytes()` pela API. `config` dá o remetente
+    (`configuracao_de_conta` monta uma sem servidor). `para` é o endereço do destinatário. `funcionario`
+    ({"nome", "email"}, de quem confirmou) vira o nome exibido e o Reply-To; sem ele, ou com e-mail inválido, a
+    mensagem sai só com o remetente."""
     falhas.verificar("email")
     if not endereco_valido(para):
         raise ErroFerramenta("nao_encontrado", "O contato do lojista não tem um e-mail válido.")
@@ -189,7 +197,19 @@ def enviar(para, assunto, corpo, config, funcionario=None):
     if not corpo_valido(corpo):
         raise ErroFerramenta("parametro_invalido", MENSAGEM_CORPO_INVALIDO)
     id_mensagem = "MSG-" + "".join(secrets.choice(LETRAS_DO_ID) for _ in range(TAMANHO_DO_ID))
-    mensagem = _montar_mensagem(config, para, assunto, corpo, id_mensagem, funcionario or {})
+    return _montar_mensagem(config, para, assunto, corpo, id_mensagem, funcionario or {}), id_mensagem
+
+
+def configuracao_de_conta(remetente):
+    """A configuração de uma conta que envia por API (Gmail, Outlook): só o remetente."""
+    return ConfiguracaoSmtp("", 0, "ssl", remetente)
+
+
+def enviar(para, assunto, corpo, config, funcionario=None):
+    """Envia um e-mail de texto puro por SMTP e devolve o id dele (como `MSG-KBTQXWRMFZHD`). Ver `montar`.
+
+    Levanta `EnvioIndisponivel` (nada saiu) ou `EfeitoIncerto` (pode ter saído)."""
+    mensagem, id_mensagem = montar(para, assunto, corpo, config, funcionario)
     servidor = _abrir(config)
     try:
         _entregar(servidor, mensagem)
@@ -219,17 +239,11 @@ def _de(config, funcionario):
 
 
 def _montar_mensagem(config, para, assunto, corpo, id_mensagem, funcionario):
-    if config.destino_teste:
-        para_de_fato = config.destino_teste
-        assunto = PREFIXO_TESTE + assunto
-        corpo = f"{corpo}\n\n--\n{AVISO_TESTE}{mascara.mascarar_valor('email', para)}"
-    else:
-        para_de_fato = para
     dominio = config.remetente.rpartition("@")[2]
     mensagem = EmailMessage()
     try:  # o EmailMessage recusa quebra de linha em cabeçalho (injeção de cabeçalho)
         mensagem["From"] = _de(config, funcionario)
-        mensagem["To"] = para_de_fato
+        mensagem["To"] = para
         mensagem["Subject"] = assunto
         if endereco_valido(funcionario.get("email")):
             mensagem["Reply-To"] = funcionario["email"]
@@ -241,8 +255,28 @@ def _montar_mensagem(config, para, assunto, corpo, id_mensagem, funcionario):
     return mensagem
 
 
+def servidor_de_rede_publica(host, porta):
+    """True se TODOS os endereços que `host` resolve são públicos (nada de localhost, rede privada, link-local, CGNAT).
+    Nome que não resolve: False. A conferência é a cada conexão: o DNS pode mudar depois de a conta ser salva."""
+    try:
+        enderecos = {item[4][0] for item in _resolver(host, porta, type=socket.SOCK_STREAM)}
+    except (OSError, UnicodeError):
+        return False
+    try:
+        return bool(enderecos) and all(_ip_publico(endereco) for endereco in enderecos)
+    except ValueError:
+        return False
+
+
+def _ip_publico(endereco):
+    ip = ipaddress.ip_address(endereco.partition("%")[0])  # o escopo do IPv6 ("fe80::1%eth0") não faz parte do endereço
+    return (getattr(ip, "ipv4_mapped", None) or ip).is_global
+
+
 def _abrir(config):
     """Conecta, cifra e faz o login. Qualquer falha aqui: nada foi enviado."""
+    if config.somente_rede_publica and not servidor_de_rede_publica(config.host, config.porta):
+        raise _indisponivel("destino", ConnectionRefusedError())  # só o tipo vai ao log: nunca o host
     contexto = ssl.create_default_context()  # confere o certificado e o nome do servidor
     try:
         if config.seguranca == "ssl":
@@ -301,7 +335,7 @@ def principal(argumentos=None, ambiente=os.environ, escrever=print):
         config = configuracao(ambiente)
         if config is None:
             raise SystemExit(MENSAGEM_DESLIGADO_NO_TERMINAL)
-        id_mensagem = enviar(destino, ASSUNTO_DO_TESTE_MANUAL, CORPO_DO_TESTE_MANUAL, replace(config, destino_teste=""))
+        id_mensagem = enviar(destino, ASSUNTO_DO_TESTE_MANUAL, CORPO_DO_TESTE_MANUAL, config)
     except ConfiguracaoInvalida as erro:
         raise SystemExit(str(erro)) from None
     except ErroFerramenta as erro:

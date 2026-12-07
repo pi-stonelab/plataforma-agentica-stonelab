@@ -102,6 +102,10 @@ JA_MASCARADO = {
     "cartao": re.compile(r"\*{4} \*{4} \*{4} \d{4}"),
     "nome": re.compile(r"\S\*\*\*( \S\*\*\*)*"),
 }
+# `***` sozinho: o número que a máscara não soube tipar (12 dígitos, ou mais de 19). Não pega o início de um CPF
+# ("***.456"), o fim de um e-mail ("a***@") nem o meio de um cartão ("**** ****").
+NUMERO_MASCARADO_SOLTO = re.compile(r"(?<![\w*])\*{3}(?![\w*@.])")
+TIPOS_CONTADOS_NO_TEXTO = ("cpf", "cartao", "telefone", "email")
 
 
 def _digitos(valor):
@@ -209,6 +213,15 @@ MASCARAS = {
     "texto_livre": _texto_livre,
     "texto_externo": _texto_externo,
 }
+
+
+def contar_mascarados(texto_mascarado):
+    """Quantos dados a máscara de `texto_externo` escondeu num texto, por tipo (`cpf`, `cartao`, `telefone`, `email` e
+    `numero`, o que não teve tipo). Só entram os tipos que apareceram. Serve ao aviso da prévia: a pessoa vê o que o
+    assistente tentou mandar e não saiu."""
+    contagem = {tipo: len(JA_MASCARADO[tipo].findall(texto_mascarado)) for tipo in TIPOS_CONTADOS_NO_TEXTO}
+    contagem["numero"] = len(NUMERO_MASCARADO_SOLTO.findall(texto_mascarado))
+    return {tipo: quantos for tipo, quantos in contagem.items() if quantos}
 
 
 def mascarar_valor(tipo, valor):

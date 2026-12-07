@@ -34,8 +34,8 @@ SEPARADOR_DE_CELULAS = "|"
 CELULAS_NO_MAXIMO = 20
 TAMANHO_DA_CELULA = 200
 MENSAGEM_SEM_CONTA_LIGADA = (
-    "Esta pessoa ainda não ligou a conta Google nem a Microsoft. Avise o usuário para conectar uma delas na tela de "
-    "integrações e não tente de novo."
+    "Esta pessoa ainda não ligou a conta Google nem a Microsoft. Avise o usuário para conectar uma delas em "
+    "Conectores e não tente de novo."
 )
 MENSAGEM_DUAS_CONTAS = (
     "Esta pessoa ligou as duas contas (Google e Microsoft). Pergunte qual usar e repita com servico=google ou "

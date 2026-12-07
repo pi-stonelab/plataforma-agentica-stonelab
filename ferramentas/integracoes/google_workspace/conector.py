@@ -7,10 +7,16 @@ podem receber convite de evento, como `stone.com.br`; vazio: ninguém). Preenche
 integração; `GOOGLE_MODO` força `real`, `simulado` ou `desligado`. `GOOGLE_URL` só existe para os testes (um servidor
 local no lugar de todos os endereços do Google).
 
-Escopos mínimos (a pessoa só concede o que a ferramenta usa; escrita só pedida à parte):
+Escopos mínimos (a pessoa só concede o que a ferramenta usa; escrita só pedida à parte). Em Conectores, cada serviço
+(Gmail, Google Agenda, Google Drive) pede só os escopos dele (`ferramentas/integracoes/contas.py`):
 - leitura: `calendar.events.readonly` (eventos), `spreadsheets.readonly` (planilhas), `documents.readonly` (documentos)
   e `drive.metadata.readonly` (só nome, tipo e data dos arquivos: a busca é por nome, nunca pelo conteúdo);
-- escrita: `calendar.events` (criar evento) e `spreadsheets` (criar planilha e adicionar linha).
+- escrita: `calendar.events` (criar evento) e `spreadsheets` (criar planilha e adicionar linha);
+- envio de e-mail: `gmail.send` (só enviar);
+- leitura da caixa: `gmail.readonly`, só se a pessoa marcar "ler meus e-mails" ao ligar o Gmail. É um escopo
+  "restrito" do Google: com o app em modo de teste (até 100 pessoas) não há verificação; para todos os
+  funcionários da Stone, o app precisa ser do tipo "Interno" no Workspace da empresa;
+- `openid` e `email`, sempre: só para mostrar qual conta foi ligada.
 
 Pedidos (documentação oficial: https://developers.google.com/calendar/api/v3/reference/events,
 https://developers.google.com/sheets/api/reference/rest, https://developers.google.com/docs/api/reference/rest/v1/documents e
@@ -25,23 +31,29 @@ https://developers.google.com/drive/api/reference/rest/v3/files):
   `RAW`: o que a pessoa (ou o modelo) escreveu fica como texto, nunca vira fórmula (`=IMPORTXML(...)` não executa).
 - POST v4/spreadsheets   {properties, sheets[].data[].rowData}                    (planilha nova, valores como texto ou número)
 - GET  v1/documents/{id}?fields=title,body(content(...))                          (texto do documento)
+- POST gmail/v1/users/me/messages/send   {"raw": RFC 822 em base64 url-safe}        (o envio do `enviar_email`)
+- GET  gmail/v1/users/me/messages?q=in:inbox ...&maxResults&fields=messages(id)    (os ids; `q` só leva termos validados)
+- GET  gmail/v1/users/me/messages/{id}?format=metadata&metadataHeaders=...         (tamanho e cabeçalhos)
+- GET  gmail/v1/users/me/messages/{id}?format=raw&fields=raw                       (só se a mensagem for pequena)
 - 403 do Google também significa limite de pedidos (`rateLimitExceeded`), falta de permissão (`ACCESS_TOKEN_SCOPE_INSUFFICIENT`)
   e item sem acesso (`forbidden`): `classificar_recusa` separa as três.
 """
 
+import base64
 import html
 import os
 import re
 from datetime import datetime, time, timedelta
 
 from ferramentas.base import EfeitoIncerto, ErroFerramenta
-from ferramentas.integracoes import cliente_http
+from ferramentas.integracoes import cliente_http, credenciais
 from ferramentas.integracoes.cliente_http import PedidoRecusado, RespostaInvalida, montar_url
 from ferramentas.integracoes.conector import ConfiguracaoInvalida, ler_lista
 from ferramentas.integracoes.escritorio import (
     FUSO,
     MENSAGEM_NAO_ENCONTRADO,
     PADRAO_DOMINIO,
+    PADRAO_TERMO_DA_BUSCA,
     ConectorDeEscritorio,
     horario_local,
     limitar_intervalo,
@@ -50,6 +62,7 @@ from ferramentas.integracoes.escritorio import (
 )
 from ferramentas.integracoes.oauth import ConfiguracaoOAuth
 from ferramentas.integracoes.registro import registrar
+from ferramentas.integracoes.resumo_de_mensagem import TAMANHO_MAXIMO_DA_MENSAGEM, resumir
 
 AUTH = "https://www.googleapis.com/auth/"
 CALENDARIO_LEITURA = AUTH + "calendar.events.readonly"
@@ -58,6 +71,9 @@ PLANILHAS_LEITURA = AUTH + "spreadsheets.readonly"
 PLANILHAS_ESCRITA = AUTH + "spreadsheets"
 DOCUMENTOS_LEITURA = AUTH + "documents.readonly"
 ARQUIVOS_LEITURA = AUTH + "drive.metadata.readonly"
+GMAIL_ENVIO = AUTH + "gmail.send"
+GMAIL_LEITURA = AUTH + "gmail.readonly"
+ESCOPOS_SEMPRE = ("openid", "email")  # só para mostrar qual conta Google foi ligada (o e-mail vem no `id_token`)
 ESCOPOS_DE_LEITURA = frozenset({CALENDARIO_LEITURA, PLANILHAS_LEITURA, DOCUMENTOS_LEITURA, ARQUIVOS_LEITURA})
 ESCOPOS_DE_ESCRITA = frozenset({CALENDARIO_ESCRITA, PLANILHAS_ESCRITA})
 # Escopos maiores que a pessoa pode ter concedido antes (por outro app do mesmo cliente) e que já cobrem o mínimo.
@@ -68,7 +84,10 @@ MAIS_AMPLOS = {
     ARQUIVOS_LEITURA: (AUTH + "drive.metadata", AUTH + "drive.readonly", AUTH + "drive"),
     CALENDARIO_ESCRITA: (AUTH + "calendar",),
     PLANILHAS_ESCRITA: (AUTH + "drive",),
+    GMAIL_ENVIO: (AUTH + "gmail.compose", AUTH + "gmail.modify", "https://mail.google.com/"),
+    GMAIL_LEITURA: (AUTH + "gmail.modify", "https://mail.google.com/"),
 }
+PADRAO_ID_DA_MENSAGEM = re.compile(r"[0-9a-f]{8,32}")
 PADRAO_CLIENT_ID = re.compile(r"[0-9]{6,20}-[a-z0-9]{8,40}\.apps\.googleusercontent\.com")
 PADRAO_SEGREDO = re.compile(r"[A-Za-z0-9_-]{10,120}")
 HOSTS = {
@@ -79,10 +98,11 @@ HOSTS = {
     "drive": "https://www.googleapis.com/drive/v3",
     "sheets": "https://sheets.googleapis.com/v4/spreadsheets",
     "docs": "https://docs.googleapis.com/v1/documents",
+    "gmail": "https://gmail.googleapis.com/gmail/v1",
 }
 CAMINHOS_DE_TESTE = {  # com `GOOGLE_URL` (testes), os mesmos caminhos saem de um servidor só
     "auth": "/o/oauth2/v2/auth", "token": "/token", "revoke": "/revoke", "calendar": "/calendar/v3",
-    "drive": "/drive/v3", "sheets": "/v4/spreadsheets", "docs": "/v1/documents",
+    "drive": "/drive/v3", "sheets": "/v4/spreadsheets", "docs": "/v1/documents", "gmail": "/gmail/v1",
 }
 TIPOS_DO_DRIVE = {
     "application/vnd.google-apps.spreadsheet": "planilha",
@@ -95,7 +115,7 @@ MIME_POR_TIPO = {
 }
 LIMITE_DE_RESPOSTA_DO_DOCUMENTO = 2_000_000  # bytes: um documento longo cabe; o teto geral é de 1 MB
 MOTIVOS_DE_LIMITE = frozenset({"rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded", "dailyLimitExceeded"})
-MOTIVOS_DE_ESCOPO = frozenset({"ACCESS_TOKEN_SCOPE_INSUFFICIENT"})
+MOTIVOS_DE_ESCOPO = frozenset({"ACCESS_TOKEN_SCOPE_INSUFFICIENT", "insufficientPermissions"})
 MOTIVOS_DE_PLATAFORMA = frozenset({"accessNotConfigured", "SERVICE_DISABLED", "API_KEY_SERVICE_BLOCKED"})
 CAMPOS_DO_DOCUMENTO = "title,body(content(paragraph(elements(textRun(content))),table(tableRows(tableCells(content(paragraph(elements(textRun(content)))))))))"
 
@@ -159,6 +179,44 @@ def _texto_da_celula(celula):
     ).strip()
 
 
+def _termo_da_busca(texto, rotulo):
+    """O texto de remetente ou assunto que vai entre aspas no `q` da busca. Fora do padrão: `parametro_invalido`."""
+    if not PADRAO_TERMO_DA_BUSCA.fullmatch(texto):
+        raise ErroFerramenta(
+            "parametro_invalido", f"{rotulo} aceita só letras, números, espaço e . @ + ' - (até 120 caracteres)."
+        )
+    return texto
+
+
+def _busca_na_caixa(consulta):
+    """O `q` da busca do Gmail: sempre `in:inbox` e o período, mais os filtros, cada um entre aspas e já validado.
+
+    Datas em segundos desde 1970: o Gmail lê `after:AAAA/MM/DD` no fuso dele, não no de Brasília."""
+    inicio = datetime.combine(consulta["data_inicio"], time.min, FUSO)
+    fim = datetime.combine(consulta["data_fim"] + timedelta(days=1), time.min, FUSO)
+    termos = ["in:inbox", f"after:{int(inicio.timestamp())}", f"before:{int(fim.timestamp())}"]
+    if consulta.get("remetente"):
+        termos.append(f'from:"{_termo_da_busca(consulta["remetente"], "O remetente")}"')
+    if consulta.get("assunto"):
+        termos.append(f'subject:"{_termo_da_busca(consulta["assunto"], "O assunto")}"')
+    return " ".join(termos)
+
+
+def _cabecalho_em_bytes(dados):
+    """Os cabeçalhos da resposta de metadados do Gmail como o começo de uma mensagem RFC 822 (para `resumir`)."""
+    payload = dados.get("payload")
+    cabecalhos = payload.get("headers") if isinstance(payload, dict) else None
+    linhas = [
+        f"{item['name']}: {' '.join(item['value'].split())}"  # sem quebra de linha: o valor não vira outro cabeçalho
+        for item in (cabecalhos if isinstance(cabecalhos, list) else ())
+        if isinstance(item, dict)
+        and isinstance(item.get("name"), str)
+        and isinstance(item.get("value"), str)
+        and re.fullmatch(r"[A-Za-z-]{1,40}", item["name"])
+    ]
+    return ("\r\n".join(linhas) + "\r\n\r\n").encode("utf-8", "replace")
+
+
 def _celula_nova(texto):
     valor = valor_da_celula(texto)
     return {"userEnteredValue": {"stringValue" if isinstance(valor, str) else "numberValue": valor}}
@@ -175,6 +233,7 @@ class ConectorGoogleWorkspace(ConectorDeEscritorio):
     )
     escopos_de_leitura = ESCOPOS_DE_LEITURA
     escopos_de_escrita = ESCOPOS_DE_ESCRITA
+    escopo_de_envio = GMAIL_ENVIO
     mais_amplos = MAIS_AMPLOS
     fonte_real = "Google Workspace"
     fonte_simulada = "Google Workspace simulado (modo de demonstração): nada disto existe numa conta Google de verdade"
@@ -224,8 +283,9 @@ class ConectorGoogleWorkspace(ConectorDeEscritorio):
             # offline: devolve o token de renovação; consent: devolve-o em toda autorização; include_granted_scopes:
             # a escrita pedida depois soma à leitura que a pessoa já tinha, em vez de trocar.
             parametros_da_autorizacao={"access_type": "offline", "prompt": "consent", "include_granted_scopes": "true"},
+            escopos_sempre=ESCOPOS_SEMPRE,
             mais_amplos=MAIS_AMPLOS,
-            escopos_de_escrita=ESCOPOS_DE_ESCRITA,
+            escopos_de_escrita=ESCOPOS_DE_ESCRITA | {GMAIL_ENVIO},
         )
 
     def conferir_configuracao(self, ambiente=os.environ):
@@ -405,6 +465,65 @@ class ConectorGoogleWorkspace(ConectorDeEscritorio):
         if not isinstance(id_arquivo, str) or not isinstance(link, str) or not link.startswith("https://"):
             raise EfeitoIncerto()  # a planilha pode ter sido criada: a resposta não diz qual
         return {"id_arquivo": id_arquivo, "titulo": titulo, "link": link}
+
+    def enviar_email_real(self, ambiente, id_usuario, mime):
+        """Envia a mensagem (RFC 822, em bytes) pela conta Gmail da pessoa. Devolve None; falha: o erro da chamada."""
+        url = montar_url(self._urls(ambiente)["gmail"], "users", "me", "messages", "send")
+        corpo = {"raw": base64.urlsafe_b64encode(mime).decode("ascii")}
+        dados = self._chamar_api(ambiente, id_usuario, "email", {GMAIL_ENVIO}, "POST", url, corpo=corpo)
+        if not isinstance(dados.get("id"), str):
+            raise EfeitoIncerto()  # o Gmail aceitou o pedido, mas a resposta não confirma o envio
+
+    def leitura_de_emails_permitida(self, id_usuario, ambiente=os.environ):
+        """True se a pessoa deixou a plataforma ler a caixa dela: no simulado sempre; no real, se o token cobre `gmail.readonly`."""
+        if self.modo(ambiente) == "simulado":
+            return True
+        credencial = credenciais.provedor().ler(id_usuario, self.nome)
+        return credencial is not None and credencial.tem_token and credencial.cobre({GMAIL_LEITURA}, self.mais_amplos)
+
+    def mensagens_pessoais_real(self, ambiente, id_usuario, consulta, limite):
+        """As mensagens da caixa de entrada da pessoa que casam com `consulta`, da mais nova para a mais antiga.
+
+        Devolve `(lista de resumos, truncado)`. Só a caixa de entrada, só leitura, e a mensagem acima do tamanho
+        máximo chega só com o cabeçalho (nem o corpo é pedido)."""
+        base = self._urls(ambiente)["gmail"]
+        achadas = self._chamar_api(
+            ambiente, id_usuario, "email", {GMAIL_LEITURA}, "GET", montar_url(base, "users", "me", "messages"),
+            parametros={"q": _busca_na_caixa(consulta), "maxResults": limite + 1, "fields": "messages(id)"},
+        ).get("messages", [])
+        ids = [item.get("id") if isinstance(item, dict) else None for item in achadas] if isinstance(achadas, list) else None
+        if ids is None or not all(isinstance(i, str) and PADRAO_ID_DA_MENSAGEM.fullmatch(i) for i in ids):
+            raise RespostaInvalida("resposta fora do formato")
+        resumos = [self._mensagem_da_caixa(ambiente, id_usuario, id_mensagem) for id_mensagem in ids[:limite]]
+        return [resumo for resumo in resumos if resumo is not None], len(ids) > limite
+
+    def _mensagem_da_caixa(self, ambiente, id_usuario, id_mensagem):
+        """O resumo de uma mensagem, ou None se ela sumiu entre a busca e a leitura."""
+        url = montar_url(self._urls(ambiente)["gmail"], "users", "me", "messages", id_mensagem)
+        cabecalho = self._pedir_da_pessoa(
+            ambiente, id_usuario, "email", {GMAIL_LEITURA}, "GET", url,
+            parametros={"format": "metadata", "metadataHeaders": ["From", "Subject", "Date"],
+                        "fields": "sizeEstimate,payload/headers"},
+        )
+        if cabecalho.status == 404:
+            return None
+        dados = cabecalho.dados
+        if not isinstance(dados, dict) or not isinstance(dados.get("sizeEstimate"), int):
+            raise RespostaInvalida("resposta fora do formato")
+        if dados["sizeEstimate"] > TAMANHO_MAXIMO_DA_MENSAGEM:
+            return resumir(_cabecalho_em_bytes(dados), False)
+        completa = self._pedir_da_pessoa(
+            ambiente, id_usuario, "email", {GMAIL_LEITURA}, "GET", url, parametros={"format": "raw", "fields": "raw"}
+        )
+        if completa.status == 404:
+            return None
+        bruto = completa.dados.get("raw") if isinstance(completa.dados, dict) else None
+        if not isinstance(bruto, str):
+            raise RespostaInvalida("resposta fora do formato")
+        try:
+            return resumir(base64.urlsafe_b64decode(bruto + "=" * (-len(bruto) % 4)), True)
+        except ValueError:
+            raise RespostaInvalida("resposta fora do formato") from None
 
     def documento_real(self, ambiente, id_usuario, id_arquivo, limite):
         url = montar_url(self._urls(ambiente)["docs"], id_arquivo)

@@ -34,6 +34,13 @@ class Configuracao(BaseSettings):
     # Senha das contas da demo (python -m app.seed); --senha na linha de comando vence.
     seed_senha_demo: SecretStr | None = None
 
+    # Chave Fernet das contas externas que cada pessoa liga em Conectores (tokens, senha do SMTP próprio, chat do
+    # Telegram). Gerar: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())".
+    # Sem ela as contas ficam só em memória e as rotas de conectar respondem 503. Perdê-la apaga as contas ligadas.
+    chave_credenciais: SecretStr | None = None
+    # Para onde o retorno do OAuth leva a pessoa (o front). Vazio: a mesma origem, "/".
+    front_url: str = "/"
+
     # Cloudflare Access: SecretStr esconde o valor em prints e logs.
     cf_access_client_id: SecretStr | None = None
     cf_access_client_secret: SecretStr | None = None

@@ -16,10 +16,13 @@ não sabem de qual vêm. Cada operação recebe o `id_usuario` e usa só a conta
 - `adicionar_linha(id_usuario, id_arquivo, aba, valores)` -> linhas_adicionadas.
 - `criar_planilha(id_usuario, titulo, linhas)` -> id_arquivo, titulo, link.
 - `documento(id_usuario, id_arquivo, limite)` -> titulo, texto (até `limite` caracteres) e truncado.
+- `mensagens_pessoais(id_usuario, consulta, limite)` -> (lista de resumos, truncado), da caixa de entrada da pessoa.
+  `consulta`: data_inicio, data_fim e, se houver, remetente e assunto. Resumo: `resumo_de_mensagem.resumir`. Só o
+  Google lê a caixa (Gmail); o Microsoft 365 responde que ainda não.
 
 Modos (`<SERVICO>_MODO`): `real` fala com a API da pessoa; `simulado` responde do `escritorio_simulado` (sem rede e
 sem conta); `desligado`. No modo real, sem conta ligada ou sem a permissão pedida a ferramenta responde
-`integracao_indisponivel` ("conta não ligada") e a pessoa liga a conta na tela de integrações.
+`integracao_indisponivel` ("conta não ligada") e a pessoa liga a conta em Conectores.
 
 O que não muda de uma API para a outra, e vive aqui: o pedido com o token da pessoa (e, num 401, uma única renovação
 e repetição), a tradução das recusas (limite de pedidos, falta de permissão, sem acesso ao item, conta desligada), o
@@ -33,35 +36,27 @@ from zoneinfo import ZoneInfo
 
 from ferramentas import dados_sinteticos
 from ferramentas.base import EfeitoIncerto, ErroFerramenta
-from ferramentas.integracoes import cliente_http, credenciais
-from ferramentas.integracoes.cliente_http import (
-    PedidoRecusado,
-    RespostaGrandeDemais,
-    RespostaInvalida,
-    pedir,
-)
-from ferramentas.integracoes.conector import (
-    Conector,
-    CredencialRecusada,
-    DestinoNaoPermitido,
-    LimiteDePedidos,
-    TravasPorChave,
-    ler_lista,
-)
+from ferramentas.integracoes import credenciais
+from ferramentas.integracoes.cliente_http import RespostaInvalida
+from ferramentas.integracoes.conector import DestinoNaoPermitido, TravasPorChave, ler_lista
+from ferramentas.integracoes.conta_da_pessoa import ConectorComContaDaPessoa
 from ferramentas.integracoes.escritorio_simulado import MundoSimulado
 from ferramentas.integracoes.formatos import PADRAO_NUMERO
-from ferramentas.integracoes.oauth import FluxoOAuth
 
 FUSO = ZoneInfo("America/Sao_Paulo")
 PADRAO_ID_ARQUIVO = re.compile(r"[A-Za-z0-9!_-]{5,128}")
 PADRAO_DOMINIO = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?){1,4}")
 PADRAO_INTERVALO = re.compile(r"([A-Za-z]{1,3})([1-9][0-9]{0,5}):([A-Za-z]{1,3})([1-9][0-9]{0,5})")
+# Texto de remetente ou assunto que vai dentro de aspas numa busca de e-mail: letras, números, espaço e `. @ + ' -`.
+# Sem aspas, barra, dois-pontos nem parênteses, o texto do modelo nunca vira operador da busca.
+PADRAO_TERMO_DA_BUSCA = re.compile(r"[\w .@+'-]{1,120}")
 METODOS_DE_LEITURA = ("GET", "HEAD")
 TIPOS_DE_ARQUIVO = ("planilha", "documento", "qualquer")
 DOMINIOS_SIMULADOS = ("stonesim.example",)  # o domínio do diretório do mock (DOC-MOCK §3.3)
-MENSAGEM_SEM_ACESSO = "A conta {rotulo} desta pessoa não tem acesso a este item."
+MENSAGEM_ENVIO_SIMULADO = (
+    "O {rotulo} está em modo de demonstração e não envia e-mail. Escolha outra forma de envio em Conectores."
+)
 MENSAGEM_NAO_ENCONTRADO = "Arquivo não encontrado, ou a sua conta não tem acesso a ele."
-MENSAGEM_GRANDE_DEMAIS = "O conteúdo é grande demais para ler por aqui. Peça um trecho menor (menos linhas ou um intervalo)."
 MENSAGEM_ABA_NAO_ENCONTRADA = "Aba não encontrada nesta planilha. As abas que existem vêm em dados."  # títulos são texto de terceiros
 
 
@@ -85,14 +80,12 @@ def texto_da_celula(valor):
     return "" if valor is None else str(valor)
 
 
-class ConectorDeEscritorio(Conector):
-    tipo = "externo"
-    credencial = "pessoa"
+class ConectorDeEscritorio(ConectorComContaDaPessoa):
     modo_padrao = "desligado"
-    servicos = ("autorizacao", "agenda", "planilhas", "documentos", "arquivos")
-    escopos_de_leitura = frozenset()  # a subclasse diz (o mínimo para ler)
+    servicos = ("autorizacao", "agenda", "planilhas", "documentos", "arquivos", "email")
+    escopos_de_leitura = frozenset()  # a subclasse diz (o mínimo para ler agenda e arquivos)
     escopos_de_escrita = frozenset()  # a subclasse diz (só para as ferramentas de escrita)
-    mais_amplos = {}  # escopo -> escopos que o incluem (a subclasse diz)
+    escopo_de_envio = ""  # a subclasse diz (só enviar e-mail: Gmail `gmail.send`, Outlook `Mail.Send`)
     fonte_real = ""
     fonte_simulada = ""
 
@@ -100,16 +93,6 @@ class ConectorDeEscritorio(Conector):
         super().__init__()
         self.mundo = MundoSimulado()
         self._travas_de_escrita = TravasPorChave()  # escritas da mesma pessoa no mesmo arquivo andam uma de cada vez
-
-    # --- o que a subclasse escreve ------------------------------------------------------------------------------
-
-    def configuracao_oauth(self, ambiente):
-        """A `oauth.ConfiguracaoOAuth` montada do .env. Variável errada: `ConfiguracaoInvalida(VARIAVEL)`."""
-        raise NotImplementedError
-
-    def classificar_recusa(self, recusa):
-        """Para um 401 ou 403 do serviço: `limite`, `escopo`, `acesso`, `conta` ou `plataforma`."""
-        raise NotImplementedError
 
     # --- relógio, fonte e domínios ------------------------------------------------------------------------------
 
@@ -133,6 +116,22 @@ class ConectorDeEscritorio(Conector):
             return list(DOMINIOS_SIMULADOS)
         return dominios
 
+    def autorizar(self, id_usuario, com_escrita=False, ambiente=os.environ):
+        """O endereço para ligar a conta com todas as permissões de agenda e arquivos (só leitura, a não ser que
+        `com_escrita`). Em Conectores, cada serviço pede só os escopos dele (`contas.autorizar`)."""
+        escopos = self.escopos_de_leitura | (self.escopos_de_escrita if com_escrita else frozenset())
+        return self.autorizar_escopos(id_usuario, escopos, ambiente=ambiente)
+
+    def conta_ligada(self, id_usuario, ambiente=os.environ):
+        """True se a pessoa pode usar agenda ou arquivos agora: no simulado sempre; no real, se algum dos escopos de
+        leitura vale na conta dela (quem só conectou o envio de e-mail não tem agenda nem arquivos)."""
+        if self.modo(ambiente) == "simulado":
+            return True
+        credencial = credenciais.provedor().ler(id_usuario, self.nome)
+        return credencial is not None and any(
+            credencial.cobre({escopo}, self.mais_amplos) for escopo in self.escopos_de_leitura
+        )
+
     def exigir_convidado(self, endereco, ambiente=os.environ):
         """O e-mail em minúsculas se o domínio dele está na lista permitida; senão `DestinoNaoPermitido`."""
         endereco = endereco.strip().lower()
@@ -141,52 +140,6 @@ class ConectorDeEscritorio(Conector):
             raise DestinoNaoPermitido("destino fora da lista permitida")
         self.exigir_destino(dominio, self.dominios_permitidos(ambiente))
         return endereco
-
-    # --- conta de cada pessoa ------------------------------------------------------------------------------------
-
-    def fluxo(self, ambiente=os.environ):
-        """O `FluxoOAuth` do serviço agora (autorizar, concluir, renovar, desligar). É o que o back-end usa nas rotas."""
-        return FluxoOAuth(
-            self.configuracao_oauth(ambiente), lambda etapa, funcao: self.chamar(etapa, funcao, servico="autorizacao")
-        )
-
-    def autorizar(self, id_usuario, com_escrita=False, ambiente=os.environ):
-        """O endereço para onde a pessoa vai ligar a conta. Só leitura, a não ser que `com_escrita`."""
-        escopos = self.escopos_de_leitura | (self.escopos_de_escrita if com_escrita else frozenset())
-        return self.fluxo(ambiente).iniciar(id_usuario, escopos)
-
-    def conta_ligada(self, id_usuario, ambiente=os.environ):
-        """True se a pessoa pode usar este serviço agora: no simulado sempre; no real, se ligou a conta."""
-        if self.modo(ambiente) == "simulado":
-            return True
-        return credenciais.provedor().ligada(id_usuario, self.nome)
-
-    def _pedir_da_pessoa(self, ambiente, id_usuario, servico, escopos, metodo, url, **pedido):
-        """O pedido com o token da pessoa. 401: renova uma vez e repete. Recusa: traduzida para o que a pessoa entende."""
-        fluxo = self.fluxo(ambiente)
-        provedor = fluxo.provedor
-        cabecalhos = pedido.pop("cabecalhos", None) or {}
-
-        def com_token(token):
-            return pedir(metodo, url, cabecalhos={**cabecalhos, "Authorization": f"Bearer {token}"}, **pedido)
-
-        def chamada():
-            token = provedor.token_de_acesso(id_usuario, fluxo, escopos)
-            try:
-                return com_token(token)
-            except CredencialRecusada as recusa:
-                if recusa.status != 401:
-                    raise self._traduzir(recusa, fluxo, escopos) from None
-            token = provedor.token_de_acesso(id_usuario, fluxo, escopos, recusado=token)
-            try:
-                return com_token(token)
-            except CredencialRecusada as recusa:
-                raise self._traduzir(recusa, fluxo, escopos) from None
-
-        try:
-            return self.chamar(metodo.lower(), chamada, servico=servico)
-        except RespostaGrandeDemais:  # a culpa é do pedido, não do serviço: a pessoa pede menos
-            raise ErroFerramenta("parametro_invalido", MENSAGEM_GRANDE_DEMAIS) from None
 
     def _chamar_api(self, ambiente, id_usuario, servico, escopos, metodo, url, **pedido):
         """O pedido com o token da pessoa; devolve o JSON (objeto). 404 vira `nao_encontrado`.
@@ -214,18 +167,6 @@ class ConectorDeEscritorio(Conector):
         if aba not in titulos:
             raise ErroFerramenta("nao_encontrado", MENSAGEM_ABA_NAO_ENCONTRADA, {"abas": titulos})
         return aba
-
-    def _traduzir(self, recusa, fluxo, escopos):
-        tipo = self.classificar_recusa(recusa)
-        if tipo == "limite":
-            return LimiteDePedidos(cliente_http.MENSAGEM)
-        if tipo == "escopo":
-            return credenciais.PermissaoInsuficiente(fluxo.rotulo, fluxo.tipo_de_acesso(escopos))
-        if tipo == "conta":
-            return credenciais.ContaNaoLigada(fluxo.rotulo)
-        if tipo == "acesso":
-            return ErroFerramenta("permissao_negada", MENSAGEM_SEM_ACESSO.format(rotulo=fluxo.rotulo))
-        return recusa  # `plataforma`: o app do .env foi recusado (API desligada no projeto, por exemplo)
 
     # --- as operações (o simulado ou a API de verdade) -----------------------------------------------------------
 
@@ -260,38 +201,22 @@ class ConectorDeEscritorio(Conector):
     def documento(self, id_usuario, id_arquivo, limite, ambiente=os.environ):
         return self._operacao("documento", ambiente, id_usuario, id_arquivo, limite)
 
+    def mensagens_pessoais(self, id_usuario, consulta, limite, ambiente=os.environ):
+        return self._operacao("mensagens_pessoais", ambiente, id_usuario, consulta, limite)
+
+    def enviar_email(self, id_usuario, mime, ambiente=os.environ):
+        """Envia a mensagem pronta (RFC 822, em bytes) pela caixa da pessoa. Só no modo real: o escritório simulado
+        não tem caixa de e-mail, e nada sai de verdade."""
+        if self._ligado(ambiente) == "simulado":
+            raise ErroFerramenta("integracao_indisponivel", MENSAGEM_ENVIO_SIMULADO.format(rotulo=self.rotulo))
+        return self.enviar_email_real(ambiente, id_usuario, mime)
+
     # --- teste de quem configura ---------------------------------------------------------------------------------
 
     def testar(self, ambiente=os.environ):
-        """Confere o app OAuth do .env sem nenhuma conta de pessoa: manda um código inventado ao endereço de token.
-
-        `invalid_grant` quer dizer que o serviço aceitou o `client_id` e o segredo e só recusou o código; `invalid_client`
-        e `unauthorized_client`, que o app está errado. Quem mexe em conta é cada pessoa, na tela de integrações."""
         if self._ligado(ambiente) == "simulado":
             return "Modo simulado: agenda, planilhas e documentos de demonstração, sem conta e sem rede."
-        configuracao = self.configuracao_oauth(ambiente)
-        formulario = {
-            "grant_type": "authorization_code",
-            "code": "codigo-de-teste-da-plataforma",
-            "redirect_uri": configuracao.redirect_uri,
-            "code_verifier": "teste-da-plataforma-" + "x" * 30,
-            "client_id": configuracao.client_id,
-            **({"client_secret": configuracao.client_secret} if configuracao.client_secret else {}),
-        }
-        try:
-            self.chamar(
-                "testar", lambda: pedir("POST", configuracao.url_do_token, formulario=formulario), servico="autorizacao"
-            )
-        except PedidoRecusado as recusa:
-            codigo = recusa.dados.get("error") if isinstance(recusa.dados, dict) else None
-            if codigo in ("invalid_client", "unauthorized_client"):
-                raise CredencialRecusada(cliente_http.MENSAGEM) from None
-            if codigo != "invalid_grant":
-                return f"O serviço respondeu, mas recusou o teste ({str(codigo)[:40]}). Confira o endereço de retorno."
-        return (
-            "O serviço aceitou o app (client_id e segredo conferem). Nenhuma conta foi ligada: cada pessoa conecta a "
-            "própria na tela de integrações."
-        )
+        return self.testar_app(ambiente)
 
     def reiniciar(self):
         super().reiniciar()

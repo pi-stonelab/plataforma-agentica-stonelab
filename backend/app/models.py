@@ -2,7 +2,17 @@
 
 from datetime import UTC, datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -145,3 +155,49 @@ class UsoModelo(Base):
     tokens_saida: Mapped[int] = mapped_column(Integer)
     latencia_ms: Mapped[int] = mapped_column(Integer)
     custo_simulado: Mapped[float] = mapped_column(Float)
+
+
+class CredencialExterna(Base):
+    """A conta externa que uma pessoa ligou em Conectores (um provedor por linha, com a soma dos escopos).
+
+    `segredos` é um bloco cifrado com Fernet (`app/credenciais_banco.py`): token de acesso e de renovação, a conta
+    exibida e os dados da integração (cloudid, chat, SMTP). Fora dele só o que não é segredo."""
+
+    __tablename__ = "credenciais_externas"
+    __table_args__ = (UniqueConstraint("id_usuario", "servico", name="uq_credencial_pessoa_servico"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    id_usuario: Mapped[str] = mapped_column(String(32), index=True)
+    servico: Mapped[str] = mapped_column(String(40))
+    escopos: Mapped[list] = mapped_column(Json, default=list)
+    expira_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # vazio: o token não vence
+    segredos: Mapped[str] = mapped_column(Text)
+    criada_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
+    atualizada_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora, onupdate=agora)
+
+
+class PedidoOAuth(Base):
+    """Uma autorização em andamento (o `state` do OAuth ou o código de vínculo do Telegram). Vale 10 minutos.
+
+    Guarda só o resumo (SHA-256) do `state`: quem lê o banco não consegue usar um pedido em aberto."""
+
+    __tablename__ = "pedidos_oauth"
+
+    estado_resumo: Mapped[str] = mapped_column(String(64), primary_key=True)
+    id_usuario: Mapped[str] = mapped_column(String(32), index=True)
+    servico: Mapped[str] = mapped_column(String(40))
+    escopos: Mapped[list] = mapped_column(Json, default=list)
+    verificador: Mapped[str] = mapped_column(Text)  # cifrado (Fernet); vazio quando o serviço não usa PKCE
+    conta: Mapped[str] = mapped_column(String(40), default="")
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora, index=True)
+    expira_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
+class PreferenciaDeEnvio(Base):
+    """Por onde a pessoa quer que o `enviar_email` envie (`plataforma`, `smtp_proprio`, `gmail` ou `outlook`)."""
+
+    __tablename__ = "preferencias_de_envio"
+
+    id_usuario: Mapped[str] = mapped_column(String(32), primary_key=True)
+    rota: Mapped[str] = mapped_column(String(20))
+    atualizada_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora, onupdate=agora)

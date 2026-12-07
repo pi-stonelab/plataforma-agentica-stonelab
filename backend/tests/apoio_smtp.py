@@ -116,7 +116,6 @@ def ambiente_da_suite():
         "EMAIL_SMTP_USUARIO": "",
         "EMAIL_SMTP_SENHA": "",
         "EMAIL_REMETENTE": REMETENTE_DA_SUITE,
-        "EMAIL_DESTINO_TESTE": "",
     }
 
 

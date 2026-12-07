@@ -31,9 +31,11 @@ os.environ.update(apoio_http.ambiente_da_suite())
 os.environ.update(
     dict.fromkeys(
         (
-            "JIRA_MODO", "JIRA_URL", "JIRA_EMAIL", "JIRA_TOKEN", "JIRA_PROJETOS", "JIRA_TIPOS",
-            "SLACK_MODO", "SLACK_TOKEN", "SLACK_CANAIS", "SLACK_URL",
-            "TELEGRAM_MODO", "TELEGRAM_TOKEN", "TELEGRAM_CHATS", "TELEGRAM_URL",
+            "JIRA_MODO", "JIRA_URL", "JIRA_PROJETOS", "JIRA_TIPOS",
+            "ATLASSIAN_CLIENT_ID", "ATLASSIAN_CLIENT_SECRET", "ATLASSIAN_REDIRECT_URI", "ATLASSIAN_URL",
+            "SLACK_MODO", "SLACK_CLIENT_ID", "SLACK_CLIENT_SECRET", "SLACK_REDIRECT_URI", "SLACK_CANAIS", "SLACK_URL",
+            "TELEGRAM_MODO", "TELEGRAM_TOKEN", "TELEGRAM_BOT_USUARIO", "TELEGRAM_CHATS", "TELEGRAM_URL",
+            "CHAVE_CREDENCIAIS", "FRONT_URL", "EMAIL_SMTP_PERMITIR_LOCAL",
             "EMAIL_LEITURA_MODO", "EMAIL_IMAP_HOST", "EMAIL_IMAP_PORTA", "EMAIL_IMAP_SEGURANCA",
             "EMAIL_IMAP_USUARIO", "EMAIL_IMAP_SENHA", "EMAIL_IMAP_PASTA",
             "GOOGLE_MODO", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REDIRECT_URI", "GOOGLE_URL",
@@ -95,3 +97,7 @@ def _destinos_de_registro_limpos():
     governanca.DESTINOS.clear()
     yield
     governanca.DESTINOS.clear()
+
+
+# A API de Conectores no ar (com banco e chave de cifra de teste), usada por mais de um arquivo de teste.
+from .apoio_conectores import api, api_sem_chave  # noqa: F401

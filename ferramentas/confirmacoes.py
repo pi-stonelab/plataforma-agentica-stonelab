@@ -28,7 +28,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
-from ferramentas import governanca, mascara
+from ferramentas import governanca, leitura_de_terceiros, mascara
 from ferramentas.base import (
     CONFIRMACAO_EM_CURSO,
     MENSAGEM_REGISTRO,
@@ -79,6 +79,14 @@ AVISO_DE_SAIDA = (
 AVISO_DE_CONTA_DA_PESSOA = (
     "O conteúdo vai para a sua conta, não para outras pessoas. CPF, cartão, telefone e e-mail saem mascarados."
 )
+MENSAGEM_CONFERIR_DESTINATARIO = (
+    "Este e-mail vai para um endereço digitado, que não é de um cliente nem de um funcionário. Confira o endereço e "
+    "confirme de novo marcando que conferiu. A prévia continua valendo."
+)
+MENSAGEM_DIGITAR_ENDERECO = (
+    "O endereço digitado não é o do destinatário da prévia. Digite o endereço exatamente como aparece no campo "
+    "\"Para\" e confirme de novo. A prévia continua valendo."
+)
 MENSAGEM_EFEITO_INCERTO_EM = (
     "O servidor de destino não confirmou: a ação pode ter sido feita. Confira {onde} antes de tentar de novo."
 )
@@ -113,6 +121,8 @@ class Pedido:
     expira_em: datetime
     liberado: bool = False  # só vira True quando a resposta com o `confirmacao_id` chega ao agente
     aviso: str | None = None  # o que o cartão e o agente precisam dizer (demonstração, mensagem que sai)
+    destinatario_externo: bool = False  # o destino foi digitado: só se confirma depois de a pessoa conferir o endereço
+    endereco_a_digitar: str | None = None  # com dado sensível no texto, conferir é digitar este endereço (troca a caixa)
 
 
 class FerramentaComConfirmacao(Ferramenta):
@@ -216,6 +226,14 @@ def _novo_id():
             return confirmacao_id
 
 
+def _aviso_da_previa(ferramenta, usuario, conteudo):
+    """O aviso da ferramenta (demonstração, texto que sai) mais, se for o caso, o de leitura de conteúdo de terceiros."""
+    avisos = [ferramenta.aviso_da_previa(conteudo)]
+    if leitura_de_terceiros.leu_ha_pouco(usuario.id_usuario):
+        avisos.append(leitura_de_terceiros.AVISO_DE_LEITURA_DE_TERCEIROS)
+    return " ".join(filter(None, avisos)) or None
+
+
 def _guardar(ferramenta, usuario, contexto, conteudo, previa):
     contexto = contexto if isinstance(contexto, dict) else {}
     vencidos = []
@@ -235,7 +253,9 @@ def _guardar(ferramenta, usuario, contexto, conteudo, previa):
                 conteudo=conteudo,
                 previa=mascara.mascarar(previa, ferramenta.categorias_dados, ferramenta.campos_liberados),
                 expira_em=agora() + VALIDADE,
-                aviso=ferramenta.aviso_da_previa(conteudo),
+                aviso=_aviso_da_previa(ferramenta, usuario, conteudo),
+                destinatario_externo=conteudo.get("destinatario_externo") is True,
+                endereco_a_digitar=conteudo.get("endereco_a_digitar"),
             )
             PEDIDOS[pedido.confirmacao_id] = pedido
     finally:
@@ -313,8 +333,10 @@ def _devolver(pedido):
 def _para_interface(pedido, situacao=PENDENTE):
     """O pedido no formato `Confirmacao` do contrato do front (§4.9). Só a prévia mascarada; o conteúdo fica aqui.
 
-    Além dos campos da §4.9, `expira_em` (ISO, horário de Brasília: o cartão mostra "Vale até 20:04") e `aviso`
-    (demonstração ou texto que sai da plataforma; None se nenhum). [A FAZER (front, professor): mostrar os dois]
+    Além dos campos da §4.9, `expira_em` (ISO, horário de Brasília: o cartão mostra "Vale até 20:04"), `aviso`
+    (demonstração ou texto que sai da plataforma; None se nenhum), `destinatario_externo` (True: o cartão pede que a
+    pessoa marque "conferi o endereço" antes de confirmar) e `exige_endereco_digitado` (True: em vez da caixa, o cartão
+    pede que ela digite o endereço do destinatário). [A FAZER (front, professor): mostrar os quatro]
     """
     ferramenta = pedido.ferramenta
     campos = [
@@ -330,6 +352,8 @@ def _para_interface(pedido, situacao=PENDENTE):
         "situacao": situacao,
         "expira_em": _expira_em(pedido),
         "aviso": pedido.aviso,
+        "destinatario_externo": pedido.destinatario_externo,
+        "exige_endereco_digitado": pedido.endereco_a_digitar is not None,
     }
 
 
@@ -444,9 +468,36 @@ def mensagem_efeito_incerto(ferramenta):
     return MENSAGEM_EFEITO_INCERTO_EM.format(onde=ferramenta.onde_conferir)
 
 
-def confirmar(confirmacao_id, usuario):
-    """Roda o efeito do pedido, se ele é de quem confirma e o acesso continua valendo. Uso único."""
+def conferencia_que_falta(confirmacao_id, usuario, destinatario_conferido=False, endereco_digitado=None):
+    """A mensagem de recusa se a prévia do `usuario` pede conferir o destinatário e isso não foi feito; None se pode
+    seguir. Só olha: a prévia não sai da fila.
+
+    Destinatário digitado (`destinatario_externo`) pede `destinatario_conferido=True`. Se o texto leva dado sensível
+    (`endereco_a_digitar`), a pessoa digita o endereço no lugar de marcar a caixa; marcar a caixa não basta."""
+    with TRAVA_DOS_PEDIDOS:
+        pedido = PEDIDOS.get(confirmacao_id) if isinstance(confirmacao_id, str) else None
+        if pedido is None or not pedido.liberado or pedido.id_usuario != getattr(usuario, "id_usuario", None):
+            return None
+        if pedido.endereco_a_digitar is not None:
+            return None if _mesmo_endereco(endereco_digitado, pedido.endereco_a_digitar) else MENSAGEM_DIGITAR_ENDERECO
+        if pedido.destinatario_externo and destinatario_conferido is not True:
+            return MENSAGEM_CONFERIR_DESTINATARIO
+    return None
+
+
+def _mesmo_endereco(digitado, esperado):
+    """Compara sem ligar para espaço nas pontas nem maiúscula: a conferência é de leitura, não de ortografia."""
+    return isinstance(digitado, str) and digitado.strip().casefold() == esperado.strip().casefold()
+
+
+def confirmar(confirmacao_id, usuario, destinatario_conferido=False, endereco_digitado=None):
+    """Roda o efeito do pedido, se ele é de quem confirma e o acesso continua valendo. Uso único.
+
+    Prévia com destinatário digitado só sai depois da conferência (`conferencia_que_falta`); sem ela a resposta é a
+    recusa e a prévia continua na fila, sem gastar a confirmação."""
     inicio = time.monotonic()
+    if recusa := conferencia_que_falta(confirmacao_id, usuario, destinatario_conferido, endereco_digitado):
+        return resposta("erro", None, recusa, "parametro_invalido")
     pedido = _retirar(confirmacao_id, usuario)
     if pedido is None:
         return _sem_pedido(confirmacao_id, usuario)

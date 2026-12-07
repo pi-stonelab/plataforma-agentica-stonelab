@@ -30,10 +30,18 @@ BASTIDOR_INTERNO = {  # pedidos a outros times e avisos a colegas: não são ate
     "abrir_chamado_jira",
     "comentar_chamado_jira",
     "consultar_chamado_jira",
+    "listar_meus_chamados_jira",
+    "buscar_chamados_jira",
+    "atribuir_chamado_jira",
+    "mudar_situacao_chamado_jira",
     "enviar_mensagem_slack",
+    "ler_mensagens_slack",
+    "reagir_mensagem_slack",
+    "criar_canal_slack",
     "enviar_aviso_telegram",
 }
 CONTA_PESSOAL_DO_FUNCIONARIO = {  # Google ou Microsoft de cada pessoa: fica com o agente geral
+    "buscar_emails_gmail",
     "listar_eventos_agenda",
     "criar_evento_agenda",
     "buscar_arquivos",

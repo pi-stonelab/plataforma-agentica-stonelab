@@ -13,6 +13,7 @@ adicionar uma linha e criar uma planilha, sempre com a conta e as permissões de
 - `documentos_e_agenda/criar_planilha` (escrita, com confirmação)
 - `documentos_e_agenda/ler_documento` (leitura)
 - `documentos_e_agenda/buscar_arquivos` (leitura)
+- `comunicacao/enviar_email` (escrita, com confirmação): pela forma de envio "Outlook", quando a pessoa a escolhe
 
 Alternativa ao Google Workspace: as ferramentas ficam visíveis se qualquer um dos dois estiver ligado (decisão G2).
 
@@ -22,7 +23,7 @@ Alternativa ao Google Workspace: as ferramentas ficam visíveis se qualquer um d
 (`MICROSOFT_MODO`), disjuntor, `testar`, saúde por serviço e `credencial="pessoa"`.
 
 - Permissões delegadas mínimas: leitura (`Calendars.Read`, `Files.Read`); escrita (`Calendars.ReadWrite`,
-  `Files.ReadWrite`) só quando a pessoa usa uma ferramenta de escrita; `offline_access` sempre (sem ele não há token
+  `Files.ReadWrite`) só quando a pessoa permite a escrita naquele cartão; `offline_access` sempre (sem ele não há token
   de renovação). Nenhuma permissão `.All`.
 - Evento com `transactionId` nosso: repetir o pedido não duplica. Convidado só de domínio em `ESCRITORIO_DOMINIOS`.
 - Linha nova no Excel: primeiro o formato da célula (`@` para texto), depois os valores; texto que parece fórmula ou
@@ -34,20 +35,23 @@ Alternativa ao Google Workspace: as ferramentas ficam visíveis se qualquer um d
 
 ## Ligação
 
-OAuth2 com código de autorização e PKCE (S256), um token por pessoa (`FluxoOAuth`, `ferramentas/integracoes/oauth.py`).
-O token de renovação da Microsoft muda a cada uso; a renovação é única por conta, e o novo par é guardado. A Microsoft
-não tem endereço para revogar o token: "desligar" só apaga a conta daqui, e a pessoa tira o consentimento em
-myaccount.microsoft.com.
+OAuth2 com código de autorização e PKCE (S256), um token por pessoa e provedor (`FluxoOAuth`,
+`ferramentas/integracoes/oauth.py`). O token de renovação da Microsoft muda a cada uso; a renovação é única por conta,
+e o novo par é guardado. O consentimento é por cartão da tela Conectores (Outlook, Calendário, OneDrive): cada um pede só
+as permissões dele (o Outlook, só `Mail.Send`, que envia e não lê a caixa; `openid` e `email` entram sempre, só para
+mostrar qual conta foi ligada) e o token da pessoa soma as de todos os cartões ligados. Desconectar um cartão tira só as
+permissões dele no registro da plataforma; a Microsoft não tem endereço para revogar o token, então ao desconectar o
+último cartão "desligar" só apaga a conta daqui, e a pessoa tira o consentimento em myaccount.microsoft.com.
+E-mail: `POST /v1.0/me/sendMail` com a mensagem em MIME (base64, `Content-Type: text/plain`), remetente a conta da pessoa.
 
-1. No Microsoft Entra ID do diretório da Stone: registre um app do tipo "Web", cadastre o `MICROSOFT_REDIRECT_URI`,
-   as permissões delegadas acima e crie um segredo.
+1. No Microsoft Entra ID do diretório da Stone: registre um app do tipo "Web", cadastre o `MICROSOFT_REDIRECT_URI`
+   (`<back-end>/conectores/retorno/microsoft_365`), as permissões delegadas acima (mais `Mail.Send`) e crie um segredo.
 2. No `.env`: `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET` (vazio só para cliente público), `MICROSOFT_TENANT`
    (vazio: `organizations`), `MICROSOFT_REDIRECT_URI` e `ESCRITORIO_DOMINIOS`. Preencher o `MICROSOFT_CLIENT_ID` liga.
-3. Cada pessoa liga a própria conta pela interface.
+   `CHAVE_CREDENCIAIS` precisa existir para o back-end guardar as contas (cifradas).
+3. Cada pessoa liga a própria conta em Conectores (rotas em `backend/app/rotas/conectores.py`).
 
-[A FAZER (Marcelo e Isabel, back-end, Sprint 3): rotas `GET /integracoes/microsoft_365/autorizar` e `GET .../callback`
-(mesmo desenho do Google Workspace) e o `ProvedorNoBanco` com tokens cifrados. Hoje o provedor é `ProvedorEmMemoria`.]
-[A FAZER (Larissa, interface): botão "Conectar conta" e "Desconectar" na tela de conectores.]
+Interface: os cartões Outlook, Calendário e OneDrive (conectar, permitir escrita, desconectar) estão na tela Conectores, sobre `GET /conectores`.
 
 ## Hoje
 

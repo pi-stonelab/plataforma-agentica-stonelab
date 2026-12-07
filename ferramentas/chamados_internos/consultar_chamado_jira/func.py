@@ -30,7 +30,7 @@ class ConsultarChamadoJira(Ferramenta):
 
     def rodar(self, argumentos, usuario):
         chave = JIRA.chave_para_ferramenta(argumentos["chave"])
-        chamado = JIRA.chamado(chave)
+        chamado = JIRA.chamado(usuario.id_usuario, chave)
         if chamado is None:
             raise ErroFerramenta("nao_encontrado", "Chamado não encontrado no Jira.")
         comentarios = [{**c, "texto": _sem_email(c["texto"])} for c in chamado.get("comentarios", [])]

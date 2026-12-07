@@ -16,10 +16,14 @@ from mock.regras import CAMPOS_NAO_RESTRITOS, CLASSIFICACAO_CAMPOS
 # nunca texto de lojista: o que o lojista escreve (nome fantasia, resumo, comentário) continua sem liberação.
 CONFIRMACAO = frozenset({"confirmacao_id", "expira_em", "aviso"})
 LIBERACOES_PERMITIDAS = {
-    "enviar_email": CONFIRMACAO | {"assunto", "corpo", "id_mensagem"},
+    "enviar_email": CONFIRMACAO | {"assunto", "corpo", "id_mensagem", "endereco_digitado", "enviado_por", "rota"},
     "abrir_chamado_jira": CONFIRMACAO | {"projeto"},
     "comentar_chamado_jira": CONFIRMACAO,
+    "atribuir_chamado_jira": CONFIRMACAO | {"responsavel_atual", "novo_responsavel"},
+    "mudar_situacao_chamado_jira": CONFIRMACAO | {"situacao_atual", "nova_situacao"},
     "enviar_mensagem_slack": CONFIRMACAO,
+    "reagir_mensagem_slack": CONFIRMACAO | {"mensagem", "reacao"},  # `mensagem` é só do cartão: o modelo não a recebe
+    "criar_canal_slack": CONFIRMACAO | {"visibilidade", "id_do_canal"},
     "enviar_aviso_telegram": CONFIRMACAO | {"chat"},
     # escritas sobre o mock (bloco D)
     "abrir_chamado": CONFIRMACAO | {"nivel_atendimento", "atencao"},
@@ -37,7 +41,9 @@ LIBERACOES_PERMITIDAS = {
     "retirar_acordo": CONFIRMACAO | {"id_acordo", "efeito"},
     "registrar_defesa_chargeback": CONFIRMACAO
     | {"documentos_a_registrar", "documentos_ja_registrados", "documentos_que_faltam", "o_que_acontece"},
-    "buscar_emails": frozenset({"data_inicio", "data_fim"}),
+    "buscar_emails": frozenset({"data_inicio", "data_fim", "aviso"}),
+    "buscar_emails_gmail": frozenset({"data_inicio", "data_fim", "aviso"}),
+    "ler_mensagens_slack": frozenset({"referencia"}),  # só letras: a referência que volta para reagir
     "buscar_conjuntos_dados": frozenset({"nome_do_sistema"}),
     "conferir_liquidacoes": frozenset({"agenda", "diferenca", "explicacao", "pago"}),
     "consultar_linhagem_conjunto": frozenset({"derivados"}),

@@ -18,9 +18,12 @@ A caixa de e-mail da plataforma: onde chegam as respostas dos lojistas aos e-mai
   depois de ler os cabeçalhos.
 - Volta só remetente, assunto, data e um trecho do texto (1500 caracteres), com teto de mensagens; mensagem acima
   de 256 KB volta só com o cabeçalho.
+- O trecho é o que a pessoa veria ao abrir a mensagem. Com HTML, texto escondido (letra da cor do fundo, fonte
+  zero, `display:none`, fora da tela, comentário) é descartado, e a mensagem volta com `aviso`. Limites e técnicas
+  cobertas: `ferramentas/texto_visivel.py`.
 - Erro e log levam só a etapa e o tipo da falha: nada de host, usuário, senha, endereço ou texto.
 
-Na demo com `EMAIL_DESTINO_TESTE`, o "lojista" responde do endereço de teste, então ele entra na busca.
+Os remetentes aceitos são só os contatos do cadastro do lojista.
 
 ## Ligação
 

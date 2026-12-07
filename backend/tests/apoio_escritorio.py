@@ -10,7 +10,8 @@ inventados.
 - OAuth2 com PKCE: endereço de token (`authorization_code` conferindo `code_verifier` contra o `code_challenge`,
   `refresh_token`), revogação (Google) e erros `invalid_grant` e `invalid_client`.
 - Google: Calendar v3 (events.list e events.insert com `id` e 409), Drive v3 (files.list com `q`), Sheets v4 (get,
-  values.get, values.append, create) e Docs v1 (documents.get).
+  values.get, values.append, create), Docs v1 (documents.get) e Gmail v1 (messages.list com `q`, messages.get em
+  `metadata` e `raw`, messages.send).
 - Microsoft Graph v1.0: calendarView e events, drive search, driveItem, workbook (worksheets, usedRange, range PATCH) e o
   download de arquivo, que responde 302 para o endereço temporário de outro servidor.
 Cada API confere o token (401 se desconhecido ou vencido) e o escopo do endpoint (403, no formato de cada uma).
@@ -24,6 +25,9 @@ import threading
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from email import message_from_bytes
+from email.message import EmailMessage
+from email.utils import format_datetime, parsedate_to_datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -31,10 +35,10 @@ JSON = {"Content-Type": "application/json; charset=utf-8"}
 
 GOOGLE_CLIENT_ID = "123456789012-abcdefghijklmnop.apps.googleusercontent.com"
 GOOGLE_CLIENT_SECRET = "GOCSPX-segredo-de-teste-abcdefghij"
-GOOGLE_REDIRECT_URI = "http://localhost:8000/integracoes/google_workspace/callback"
+GOOGLE_REDIRECT_URI = "http://localhost:8000/conectores/retorno/google_workspace"
 MICROSOFT_CLIENT_ID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 MICROSOFT_CLIENT_SECRET = "segredo~de~teste~da~microsoft~0123"
-MICROSOFT_REDIRECT_URI = "http://localhost:8000/integracoes/microsoft_365/callback"
+MICROSOFT_REDIRECT_URI = "http://localhost:8000/conectores/retorno/microsoft_365"
 MICROSOFT_TENANT = "99999999-8888-7777-6666-555555555555"
 DOMINIOS = "stone.example,filial.example"
 AUTH = "https://www.googleapis.com/auth/"
@@ -151,6 +155,7 @@ class ServicoOAuthDeTeste:
         self.contador = 0
         self.renova_o_refresh_token = False
         self.escopos_concedidos_a_menos = None  # consentimento granular: o serviço concede menos do que a tela pediu
+        self.enviadas = {}  # pessoa -> mensagens (RFC 822, em bytes) que a API de e-mail recebeu
 
     def consentir(self, usuario, url_de_autorizacao):
         """A pessoa clica em "permitir" na tela do serviço: devolve o `code` que viria no endereço de retorno."""
@@ -176,6 +181,16 @@ class ServicoOAuthDeTeste:
             self.renovacoes[renovacao] = {"usuario": usuario, "escopos": set(escopos)}
         return acesso, renovacao
 
+    @staticmethod
+    def email_da_conta(usuario):
+        return f"{usuario.lower()}@conta.example"
+
+    def id_token(self, usuario):
+        """Um id_token sem assinatura, só com o e-mail: o conector só o usa para mostrar qual conta foi ligada."""
+        def parte(dados):
+            return base64.urlsafe_b64encode(json.dumps(dados).encode()).rstrip(b"=").decode()
+        return f"{parte({'alg': 'none'})}.{parte({'email': self.email_da_conta(usuario)})}.assinatura"
+
     def vencer(self, acesso):
         self.tokens[acesso].vence_em = time.time() - 1
 
@@ -193,7 +208,10 @@ class ServicoOAuthDeTeste:
             if desafio_pkce(f.get("code_verifier", "")) != dados["desafio"]:
                 return self._erro_de_token("invalid_grant")
             acesso, renovacao = self.emitir(dados["usuario"], dados["escopos"])
-            return resposta_json(self._token(acesso, renovacao, dados["escopos"]))
+            token = self._token(acesso, renovacao, dados["escopos"])
+            if "openid" in dados["escopos"]:
+                token["id_token"] = self.id_token(dados["usuario"])
+            return resposta_json(token)
         if f.get("grant_type") == "refresh_token":
             dados = self.renovacoes.get(f.get("refresh_token"))
             if dados is None:
@@ -237,6 +255,9 @@ def _escopos_da_agenda(escrita):
     return {AUTH + "calendar.events" if escrita else AUTH + "calendar.events.readonly", AUTH + "calendar"}
 
 
+ESCOPOS_DE_LEITURA_DO_GMAIL = {AUTH + "gmail.readonly", AUTH + "gmail.modify", "https://mail.google.com/"}
+
+
 class GoogleDeTeste(ServicoOAuthDeTeste):
     """Um Google em memória: agenda, Drive, Planilhas e Docs de cada pessoa."""
 
@@ -244,6 +265,9 @@ class GoogleDeTeste(ServicoOAuthDeTeste):
         super().__init__(GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URI, "ya29.")
         self.revogados = []
         self.eventos = {}
+        self.caixas = {}  # pessoa -> mensagens do Gmail, da caixa de entrada ou não (ver `mensagem`)
+        self.buscas = []  # o `q` de cada messages.list que chegou
+        self.sumidas = set()  # ids que a busca acha mas o messages.get já não encontra (apagados no meio)
         self.planilhas = {
             "1aBcD-planilha-de-teste_01": {
                 "titulo": "Acompanhamento de testes",
@@ -293,6 +317,10 @@ class GoogleDeTeste(ServicoOAuthDeTeste):
             return forcada
         if rota.startswith("/calendar/v3/calendars/primary/events"):
             return self._agenda(pedido)
+        if rota == "/gmail/v1/users/me/messages/send":
+            return self._enviar_email(pedido)
+        if rota.startswith("/gmail/v1/users/me/messages"):
+            return self._caixa(pedido)
         if rota == "/drive/v3/files":
             return self._arquivos(pedido)
         if rota.startswith("/v4/spreadsheets"):
@@ -300,6 +328,57 @@ class GoogleDeTeste(ServicoOAuthDeTeste):
         if rota.startswith("/v1/documents/"):
             return self._documento(pedido)
         return resposta_json({"error": {"code": 404, "message": "Not Found"}}, 404)
+
+    def _enviar_email(self, pedido):
+        erro, token = self.autenticar(pedido, {AUTH + "gmail.send", AUTH + "gmail.compose", AUTH + "gmail.modify"})
+        if erro:
+            return erro
+        mime = base64.urlsafe_b64decode(pedido.corpo["raw"])
+        self.enviadas.setdefault(token.usuario, []).append(mime)
+        return resposta_json({"id": f"18c{len(self.enviadas[token.usuario]):012d}", "threadId": "18cthread", "labelIds": ["SENT"]})
+
+    # Gmail, leitura
+    def mensagem(self, usuario, remetente, assunto, quando, texto=None, html=None, caixa="INBOX", tamanho=None):
+        """Põe uma mensagem na caixa de `usuario`. `quando`: "AAAA-MM-DDTHH:MM:SS-03:00". `tamanho`: o `sizeEstimate`
+        que o Gmail diria (o padrão é o tamanho real). Devolve o id."""
+        item = EmailMessage()
+        item["From"], item["To"], item["Subject"] = remetente, self.email_da_conta(usuario), assunto
+        item["Date"] = format_datetime(datetime.fromisoformat(quando))
+        if html is not None and texto is not None:
+            item.set_content(texto)
+            item.add_alternative(html, subtype="html")
+        elif html is not None:
+            item.set_content(html, subtype="html")
+        else:
+            item.set_content(texto or "")
+        self.contador += 1
+        bruto = item.as_bytes()
+        registro = {"id": f"18d{self.contador:013x}", "bruto": bruto, "caixa": caixa, "tamanho": tamanho or len(bruto)}
+        self.caixas.setdefault(usuario, []).append(registro)
+        return registro["id"]
+
+    def _caixa(self, pedido):
+        erro, token = self.autenticar(pedido, ESCOPOS_DE_LEITURA_DO_GMAIL)
+        if erro:
+            return erro
+        caixa = self.caixas.get(token.usuario, [])
+        if pedido.rota == "/gmail/v1/users/me/messages":
+            busca = pedido.consulta.get("q", "")
+            self.buscas.append(busca)
+            achadas = sorted((m for m in caixa if _casa_com_a_busca(m, busca)), key=_recebida_em, reverse=True)
+            achadas = achadas[: int(pedido.consulta.get("maxResults", 100))]
+            return resposta_json({"messages": [{"id": m["id"], "threadId": m["id"]} for m in achadas]} if achadas else {"resultSizeEstimate": 0})
+        mensagem = next((m for m in caixa if m["id"] == pedido.rota.rsplit("/", 1)[1]), None)
+        if mensagem is None or mensagem["id"] in self.sumidas:
+            return resposta_json({"error": {"code": 404, "message": "Requested entity was not found."}}, 404)
+        if pedido.consulta.get("format") == "raw":
+            return resposta_json({"raw": base64.urlsafe_b64encode(mensagem["bruto"]).decode().rstrip("=")})
+        cabecalhos = message_from_bytes(mensagem["bruto"])
+        pedidos = pedido.consulta.get("metadataHeaders")
+        return resposta_json({
+            "sizeEstimate": mensagem["tamanho"],
+            "payload": {"headers": [{"name": nome, "value": cabecalhos[nome]} for nome in ("From", "Subject", "Date") if pedidos is None or nome in str(pedidos)]},
+        })
 
     # Calendar
     def _agenda(self, pedido):
@@ -430,6 +509,25 @@ class GoogleDeTeste(ServicoOAuthDeTeste):
         return item
 
 
+def _recebida_em(mensagem):
+    return parsedate_to_datetime(message_from_bytes(mensagem["bruto"])["Date"]).timestamp()
+
+
+def _casa_com_a_busca(mensagem, busca):
+    """O `q` do Gmail só no que a plataforma usa: `in:inbox`, `after:`/`before:` em segundos, `from:"..."` e `subject:"..."`."""
+    cabecalhos = message_from_bytes(mensagem["bruto"])
+    recebida = _recebida_em(mensagem)
+    depois, antes = (re.search(rf"\b{termo}:(\d+)", busca) for termo in ("after", "before"))
+    filtros = [("From", texto) for texto in re.findall(r'from:"([^"]*)"', busca)]
+    filtros += [("Subject", texto) for texto in re.findall(r'subject:"([^"]*)"', busca)]
+    return (
+        ("in:inbox" not in busca or mensagem["caixa"] == "INBOX")
+        and (depois is None or recebida >= int(depois.group(1)))
+        and (antes is None or recebida < int(antes.group(1)))
+        and all(texto.casefold() in str(cabecalhos[campo]).casefold() for campo, texto in filtros)
+    )
+
+
 def _celulas_do_docs(linha):
     return [{"content": [{"paragraph": {"elements": [{"textRun": {"content": c + "\n"}}]}}]} for c in linha]
 
@@ -544,9 +642,20 @@ class MicrosoftDeTeste(ServicoOAuthDeTeste):
             return forcada
         if rota == "/v1.0/me/calendarView" or rota == "/v1.0/me/events":
             return self._agenda(pedido)
+        if rota == "/v1.0/me/sendMail":
+            return self._enviar_email(pedido)
         if rota.startswith("/v1.0/me/drive/"):
             return self._drive(pedido, rota[len("/v1.0/me/drive/"):])
         return self._nao_achou()
+
+    def _enviar_email(self, pedido):
+        erro, token = self.autenticar(pedido, {"Mail.Send"})
+        if erro:
+            return erro
+        if pedido.cabecalhos.get("content-type") != "text/plain":
+            return resposta_json({"error": {"code": "ErrorMimeContentInvalid", "message": "Invalid MIME content."}}, 400)
+        self.enviadas.setdefault(token.usuario, []).append(base64.b64decode(pedido.bruto))
+        return 202, {}, b""
 
     # Outlook
     def _agenda(self, pedido):

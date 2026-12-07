@@ -113,6 +113,27 @@ linha de `/boot/firmware/cmdline.txt` e reinicie o Pi.
 | Parado | a medir | a medir | |
 | Durante um turno | a medir | a medir | |
 
+## Conectores (contas externas por pessoa)
+
+Cada pessoa liga as próprias contas (Gmail, Google Agenda e Drive, Outlook, Calendário e OneDrive da Microsoft, Slack, Jira, SMTP próprio e Telegram)
+na tela **Conectores**. As ferramentas passam a agir com o nome e o acesso dela. Rotas em `app/rotas/conectores.py`; o formato está em
+`frontend/CONTRATO_API.md` (6.6).
+
+| Variável | Para que serve |
+| --- | --- |
+| `CHAVE_CREDENCIAIS` | Chave Fernet que cifra tokens, a senha do SMTP e o chat do Telegram (tabela `credenciais_externas`). Sem ela as contas ficam só em memória e as rotas de conectar respondem 503. Perder a chave apaga as contas ligadas. |
+| `FRONT_URL` | Endereço do front, para onde o retorno do login no serviço leva a pessoa (`<FRONT_URL>/#/conectores?conectado=<conta>`). Vazio: a mesma origem do back-end. |
+| `GOOGLE_CLIENT_ID`, `MICROSOFT_CLIENT_ID`, `SLACK_CLIENT_ID`, `ATLASSIAN_CLIENT_ID` (e os `*_CLIENT_SECRET`, `*_REDIRECT_URI`) | O app da plataforma em cada serviço. Cada um só conecta de verdade depois de registrar o app (Google Cloud, Azure, Slack, Atlassian) com o endereço `<back-end>/conectores/retorno/<provedor>`. |
+| `TELEGRAM_BOT_USUARIO` | O bot que recebe o vínculo de cada pessoa. |
+| `EMAIL_SMTP_PERMITIR_LOCAL` | Só em desenvolvimento: deixa o SMTP próprio apontar para localhost. |
+
+Saíram `JIRA_EMAIL`, `JIRA_TOKEN` e `SLACK_TOKEN`: Jira e Slack agora usam a conta de cada pessoa. Tabelas novas, criadas ao subir:
+`credenciais_externas`, `pedidos_oauth` e `preferencias_de_envio`. O Gmail só envia fora do modo de teste depois da revisão do Google
+(em modo de teste vale para até 100 contas cadastradas).
+
+Como rodar sem serviços de fora: sem `*_CLIENT_ID` a integração fica "não configurada" (ou simulada, se `*_MODO=simulado`) e a tela mostra isso.
+Teste de ponta a ponta: suba o back-end, abra `/app/?mock=0`, entre numa conta e abra Conectores.
+
 ## Testes
 
 Dentro de `backend/` (não precisam do Docker, usam SQLite em memória):

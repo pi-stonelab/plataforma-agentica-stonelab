@@ -8,7 +8,7 @@ from ferramentas.integracoes.jira.conector import FONTE_REAL, FONTE_SIMULADA
 from ferramentas.mensagens_internas import (
     ASSINATURA_DO_CHAMADO,
     assinado,
-    exigir_integracao,
+    exigir_conta,
     liberados_para_o_agente,
     texto_mascarado,
 )
@@ -43,10 +43,10 @@ class ComentarChamadoJira(FerramentaComConfirmacao):
         return liberados_para_o_agente(JIRA, "Projetos", JIRA.destinos()[0])
 
     def montar(self, argumentos, usuario):
-        exigir_integracao(JIRA)
+        exigir_conta(JIRA, usuario)
         chave = JIRA.chave_para_ferramenta(argumentos["chave"])
         texto = assinado(texto_mascarado(argumentos["texto"], "O comentário"), usuario, ASSINATURA_DO_CHAMADO)
-        chamado = JIRA.chamado(chave)
+        chamado = JIRA.chamado(usuario.id_usuario, chave)
         if chamado is None:
             raise ErroFerramenta("nao_encontrado", "Chamado não encontrado no Jira.")
         conteudo = {"chave": chave, "texto": texto}
@@ -55,7 +55,7 @@ class ComentarChamadoJira(FerramentaComConfirmacao):
     def efetivar(self, conteudo, usuario):
         simulado = JIRA.demonstracao()
         try:
-            JIRA.comentar(conteudo["chave"], conteudo["texto"])
+            JIRA.comentar(usuario.id_usuario, conteudo["chave"], conteudo["texto"])
         except DestinoNaoPermitido:  # o projeto saiu da lista do .env depois da prévia
             raise ErroFerramenta("parametro_invalido", "Esse projeto não está mais liberado. Nada foi gravado.") from None
         return {"chave_jira": conteudo["chave"], "fonte": FONTE_SIMULADA if simulado else FONTE_REAL}

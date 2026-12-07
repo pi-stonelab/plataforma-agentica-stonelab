@@ -28,9 +28,10 @@ ENVIAR = "enviar_email"
 NADA_SAIU = confirmacoes.mensagem_nada_saiu(catalogo.carregar()[ENVIAR])
 AGENTE = (ENVIAR,)
 PEDIDO = {"id_cliente": "M00001", "assunto": "Liquidação de 14/10", "corpo": "Olá, a liquidação falhou. Ação: conferir."}
+PEDIDO_PARA_ENDERECO = {"assunto": PEDIDO["assunto"], "corpo": PEDIDO["corpo"]}
 REMETENTE = "plataforma@stonelab.example"
 PARA = "financeiro@padaria.example"
-DESTINO_TESTE = "pedro@pessoal.example"
+ENDERECO_DO_TESTE_MANUAL = "pedro@pessoal.example"
 
 
 def ambiente(porta, **extra):
@@ -69,10 +70,10 @@ def ligar_smtp(monkeypatch, porta, **extra):
         monkeypatch.setenv(nome, valor)
 
 
-def preparar_e_confirmar(usuario, argumentos=PEDIDO):
+def preparar_e_confirmar(usuario, argumentos=PEDIDO, destinatario_conferido=False):
     previa = catalogo.executar(ENVIAR, argumentos, usuario, AGENTE)
     assert previa["status"] == "ok", previa
-    return confirmacoes.confirmar(previa["dados"]["confirmacao_id"], usuario)
+    return confirmacoes.confirmar(previa["dados"]["confirmacao_id"], usuario, destinatario_conferido)
 
 
 # --- configuração ---------------------------------------------------------------------------------
@@ -119,7 +120,6 @@ def test_porta_vazia_usa_a_padrao_de_cada_seguranca():
         ("EMAIL_SMTP_USUARIO e EMAIL_SMTP_SENHA", {"EMAIL_SMTP_SENHA": SENHA}),
         ("EMAIL_SMTP_USUARIO", {"EMAIL_SMTP_USUARIO": "joão", "EMAIL_SMTP_SENHA": SENHA}),
         ("EMAIL_SMTP_SENHA", {"EMAIL_SMTP_USUARIO": USUARIO, "EMAIL_SMTP_SENHA": "maçã-de-teste"}),
-        ("EMAIL_DESTINO_TESTE", {"EMAIL_DESTINO_TESTE": "eu@pessoal.example\nBcc: x@y.example"}),
     ],
 )
 def test_configuracao_errada_diz_a_variavel_e_nunca_o_valor(variavel, valores, caplog):
@@ -186,14 +186,12 @@ def test_nome_ou_email_estranho_do_funcionario_nao_vira_cabecalho(funcionario):
     assert recebida["Reply-To"] in (None, "ana@stonesim.example")
 
 
-def test_destino_de_teste_recebe_tudo_com_aviso_e_o_contato_original_mascarado():
+def test_a_mensagem_vai_ao_destinatario_de_verdade_sem_marca_de_teste():
     with ServidorSmtp() as servidor:
-        email_smtp.enviar(PARA, "Assunto", "Corpo.", config(servidor.porta, EMAIL_DESTINO_TESTE=DESTINO_TESTE))
+        email_smtp.enviar(PARA, "Assunto", "Corpo.", config(servidor.porta))
     (recebida,) = servidor.mensagens
-    assert recebida["To"] == DESTINO_TESTE
-    assert recebida["Subject"] == "[TESTE] Assunto"
-    assert "f***@padaria.example" in recebida.get_content()
-    assert PARA not in recebida.as_string()
+    assert recebida["To"] == PARA and recebida["Subject"] == "Assunto"
+    assert "[TESTE]" not in recebida.as_string() and "Corpo." in recebida.get_content()
 
 
 def test_login_so_com_usuario_e_senha_certos():
@@ -358,20 +356,20 @@ def test_teste_manual_exige_o_modo_terminal_e_manda_ao_endereco_dado():
     saida = []
     with ServidorSmtp() as servidor:
         with pytest.raises(SystemExit, match="MODO_TERMINAL"):
-            email_smtp.principal(["--testar", DESTINO_TESTE], ambiente(servidor.porta), saida.append)
+            email_smtp.principal(["--testar", ENDERECO_DO_TESTE_MANUAL], ambiente(servidor.porta), saida.append)
         email_smtp.principal(
-            ["--testar", DESTINO_TESTE],
-            ambiente(servidor.porta, MODO_TERMINAL="1", EMAIL_DESTINO_TESTE="outro@pessoal.example"),
+            ["--testar", ENDERECO_DO_TESTE_MANUAL],
+            ambiente(servidor.porta, MODO_TERMINAL="1"),
             saida.append,
         )
     (recebida,) = servidor.mensagens
-    assert recebida["To"] == DESTINO_TESTE and recebida["Subject"] == email_smtp.ASSUNTO_DO_TESTE_MANUAL
+    assert recebida["To"] == ENDERECO_DO_TESTE_MANUAL and recebida["Subject"] == email_smtp.ASSUNTO_DO_TESTE_MANUAL
     assert saida and saida[0].startswith("Enviado (MSG-")
 
 
 def test_teste_manual_explica_a_falha_sem_detalhe_tecnico():
     with pytest.raises(SystemExit) as erro:
-        email_smtp.principal(["--testar", DESTINO_TESTE], ambiente(porta_fechada(), MODO_TERMINAL="1"))
+        email_smtp.principal(["--testar", ENDERECO_DO_TESTE_MANUAL], ambiente(porta_fechada(), MODO_TERMINAL="1"))
     assert str(erro.value).startswith("Não enviou: falha na etapa conexao")
 
 
@@ -392,8 +390,8 @@ def test_endereco_com_acento_em_servidor_sem_smtputf8_quer_dizer_que_nada_saiu()
 
 def test_confirmar_com_endereco_com_acento_diz_que_nada_foi_enviado(ana, monkeypatch):
     with ServidorSmtp() as servidor:
-        ligar_smtp(monkeypatch, servidor.porta, EMAIL_DESTINO_TESTE=ENDERECO_COM_ACENTO)
-        resultado = preparar_e_confirmar(ana)
+        ligar_smtp(monkeypatch, servidor.porta)
+        resultado = preparar_e_confirmar(ana, {**PEDIDO_PARA_ENDERECO, "endereco": ENDERECO_COM_ACENTO}, destinatario_conferido=True)
     assert resultado["mensagem"] == NADA_SAIU
     assert servidor.mensagens == []
 
@@ -445,7 +443,7 @@ def test_porta_ou_login_estranho_no_env_nao_vira_erro_interno(ana, monkeypatch, 
     assert resposta["tipo_erro"] == "ferramenta_inativa" and confirmacoes.pendentes(ana) == []
     assert ".env" not in resposta["mensagem"]
     with pytest.raises(SystemExit) as erro:
-        email_smtp.principal(["--testar", DESTINO_TESTE], ambiente(1025, MODO_TERMINAL="1", **valores))
+        email_smtp.principal(["--testar", ENDERECO_DO_TESTE_MANUAL], ambiente(1025, MODO_TERMINAL="1", **valores))
     assert str(erro.value).endswith("inválida no .env.")
 
 
@@ -457,3 +455,20 @@ def test_id_da_mensagem_nunca_tem_digito_para_a_mascara_nao_confundir_com_cpf():
     for id_mensagem in ids:
         assert not any(caractere.isdigit() for caractere in id_mensagem)
         assert mascarar_valor("texto_livre", f"Enviado ({id_mensagem})") == f"Enviado ({id_mensagem})"
+
+
+@pytest.mark.parametrize(
+    ("dominio", "de_exemplo"),  # só o domínio: o varredor de LGPD não aceita e-mail fora de .example e .test
+    [
+        ("lojistas.example", True),
+        ("x.test", True),
+        ("sub.example.com", True),
+        ("EXAMPLE.org.", True),
+        ("servidor.localhost", True),
+        ("gmail.com", False),
+        ("exampleco.com", False),
+        ("meu-example.org", False),
+    ],
+)
+def test_endereco_de_exemplo_reconhece_so_os_dominios_reservados(dominio, de_exemplo):
+    assert email_smtp.endereco_de_exemplo("a@" + dominio) is de_exemplo

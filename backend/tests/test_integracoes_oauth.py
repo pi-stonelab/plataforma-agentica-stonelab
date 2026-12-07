@@ -54,6 +54,9 @@ def ligar(dados, pessoa=ANA, com_escrita=False):
 # --- o endereço da tela de consentimento --------------------------------------------------------------------------
 
 
+IDENTIDADE = frozenset(google.ESCOPOS_SEMPRE)  # só para mostrar qual conta foi ligada
+
+
 def test_o_endereco_de_autorizacao_leva_state_pkce_e_so_os_escopos_de_leitura(servidor):
     url = GOOGLE.autorizar(ANA)
     partes = urlsplit(url)
@@ -61,7 +64,7 @@ def test_o_endereco_de_autorizacao_leva_state_pkce_e_so_os_escopos_de_leitura(se
     assert f"{partes.scheme}://{partes.netloc}{partes.path}" == f"{servidor[0].url}/o/oauth2/v2/auth"
     assert consulta["response_type"] == "code" and consulta["code_challenge_method"] == "S256"
     assert len(consulta["state"]) >= 40 and len(consulta["code_challenge"]) == 43
-    assert set(consulta["scope"].split()) == google.ESCOPOS_DE_LEITURA
+    assert set(consulta["scope"].split()) == google.ESCOPOS_DE_LEITURA | IDENTIDADE
     assert consulta["access_type"] == "offline" and consulta["prompt"] == "consent"
     assert GOOGLE_CLIENT_SECRET not in url and "code_verifier" not in url  # o segredo e o verificador não saem
 
@@ -69,7 +72,7 @@ def test_o_endereco_de_autorizacao_leva_state_pkce_e_so_os_escopos_de_leitura(se
 def test_escrita_so_e_pedida_a_parte_e_soma_a_leitura(servidor):
     url = GOOGLE.autorizar(ANA, com_escrita=True)
     escopos = set(parse_qs(urlsplit(url).query)["scope"][0].split())
-    assert escopos == google.ESCOPOS_DE_LEITURA | google.ESCOPOS_DE_ESCRITA
+    assert escopos == google.ESCOPOS_DE_LEITURA | google.ESCOPOS_DE_ESCRITA | IDENTIDADE
     assert google.ESCOPOS_DE_LEITURA.isdisjoint(google.ESCOPOS_DE_ESCRITA)
     assert not any(e.endswith(("/drive", "/calendar", "/drive.readonly")) for e in escopos)  # nenhum escopo largo
 
@@ -88,7 +91,7 @@ def test_concluir_troca_o_codigo_confere_o_pkce_no_servidor_e_guarda_a_credencia
     _, dados = servidor
     credencial = ligar(dados)
     guardada = credenciais.provedor().ler(ANA, "google_workspace")
-    assert guardada == credencial and guardada.escopos == google.ESCOPOS_DE_LEITURA
+    assert guardada == credencial and guardada.escopos == google.ESCOPOS_DE_LEITURA | IDENTIDADE
     assert guardada.refresh_token.startswith("1//") and guardada.valida()
     troca = next(p for p in servidor[0].pedidos if p.rota == "/token")
     assert troca.formulario["grant_type"] == "authorization_code" and len(troca.formulario["code_verifier"]) >= 43
@@ -168,9 +171,10 @@ def test_a_pessoa_recusou_na_tela_o_pedido_e_esquecido(servidor):
 
 def test_muitos_pedidos_abertos_da_mesma_pessoa_descartam_os_mais_antigos(servidor):
     urls = [GOOGLE.autorizar(ANA) for _ in range(oauth.LIMITE_POR_PESSOA + 2)]
-    assert len([p for p in oauth.PEDIDOS_PENDENTES._pedidos.values() if p.id_usuario == ANA]) == oauth.LIMITE_POR_PESSOA
+    pendentes = oauth.pedidos()._pedidos
+    assert len([p for p in pendentes.values() if p.id_usuario == ANA]) == oauth.LIMITE_POR_PESSOA
     primeiro = parse_qs(urlsplit(urls[0]).query)["state"][0]
-    assert primeiro not in oauth.PEDIDOS_PENDENTES._pedidos
+    assert primeiro not in pendentes
 
 
 def test_app_com_segredo_errado_e_credencial_da_plataforma_recusada(servidor, monkeypatch):

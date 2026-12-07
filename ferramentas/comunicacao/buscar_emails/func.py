@@ -1,6 +1,5 @@
 """Mensagens que um lojista mandou para a caixa de e-mail da plataforma (IMAP), num período."""
 
-import os
 from datetime import timedelta
 
 from ferramentas import dados_sinteticos, lojista
@@ -15,13 +14,9 @@ DIAS_NO_MAXIMO = 180  # o período de uma busca (a caixa é lida pela rede, mens
 
 
 def _enderecos_do_lojista(codigo):
-    """Os e-mails dos contatos do cadastro. Na demo (`EMAIL_DESTINO_TESTE`), o envio foi todo para o endereço de
-    teste, então a resposta do "lojista" chega de lá: ele entra na busca."""
+    """Os e-mails dos contatos do cadastro do lojista: de quem a busca aceita mensagem."""
     contatos, _ = dados_sinteticos.buscar_contatos(codigo)
     enderecos = [c["email"] for c in contatos if c.get("email") and endereco_valido(c["email"])]
-    teste = os.environ.get("EMAIL_DESTINO_TESTE", "").strip()
-    if teste and endereco_valido(teste):
-        enderecos.append(teste)
     return list(dict.fromkeys(enderecos))
 
 
@@ -37,11 +32,14 @@ def _periodo(argumentos):
 
 def _para_o_agente(mensagem):
     """Assunto e trecho viram um campo `texto` só: é texto do lojista, e a máscara o trata como texto livre."""
-    return {
+    resumo = {
         "email": mensagem["email"],
         "data_hora": mensagem["data_hora"],
         "texto": f"Assunto: {mensagem['assunto']}\n{mensagem['trecho']}",
     }
+    if mensagem.get("aviso"):
+        resumo["aviso"] = mensagem["aviso"]  # da plataforma, fora do `texto`: não é palavra do lojista
+    return resumo
 
 
 class BuscarEmails(Ferramenta):
@@ -52,7 +50,7 @@ class BuscarEmails(Ferramenta):
     nivel_minimo = "N1"
     areas_permitidas = ("atendimento", "financeiro")
     categorias_dados = ("contato", "interacao")
-    campos_liberados = ("data_inicio", "data_fim")
+    campos_liberados = ("data_inicio", "data_fim", "aviso")  # `aviso` é texto fixo da plataforma
     sensibilidade = "pessoal"
     conteudo_terceiros = True
     status = "ativa"
