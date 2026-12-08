@@ -633,3 +633,23 @@ Oi. Testes novos: `test_ferramentas_criar_automacao.py`, `test_automacoes_chat.p
 
 A ferramenta nova tem o ponto de encaixe `ferramentas/automacoes_da_plataforma.py`, no mesmo desenho do depósito de prévias: `ferramentas/` não importa o back-end.
 
+
+## Automações, versão 3: execução única e listagens gerais (08/12)
+
+Nada foi enviado nem commitado. Duas coisas entram no mesmo PR: a automação que roda uma vez só (`frequencia = "uma_vez"`, pedida pela tela ou pelo chat, como "daqui a 2 horas" ou "amanhã às 9h") e quatro ferramentas de visão geral da carteira.
+
+### Para o Marcelo e a Isabel (back-end)
+
+Oi. Mexi em arquivos que são de vocês: `backend/app/models.py` (coluna `automacoes.data_unica`: quem já tem banco apaga e roda o seed de novo), `backend/app/rotas/automacoes.py` (campo `data` no corpo e na saída) e `backend/app/agendador.py` (a reserva da execução única a encerra na mesma atualização condicional). O resto está em `agenda.py`, `automacoes.py`, `interpretar_automacao.py` e `automacoes_do_chat.py`. O formato novo está em `frontend/CONTRATO_API.md`, seção 6.7.
+
+### Para a Larissa (interface)
+
+Oi. Entrou a opção "Uma vez" no formulário de automação (com o campo de dia), os selos "Concluída" e "Não rodou" e o botão "Agendar de novo" no detalhe, no lugar de "Retomar" quando a execução única já acabou. Mexi em `automacaoPecas.js`, `automacaoFormulario.js`, `automacaoDetalhe.js` e no mock. O contrato (6.7) tem os campos `data` e `motivo_pausa` novos (`concluida`, `perdida`).
+
+### Para o Christopher e o Isack (agentes)
+
+Oi. `FERRAMENTAS_DO_AGENTE` do atendimento ganhou as quatro ferramentas novas: `listar_clientes`, `resumir_carteira`, `listar_chamados_abertos` e `listar_liquidacoes_com_falha`. Cada cargo só vê as que o nível, a área e a categoria de dado dele liberam. A ferramenta `criar_automacao` também aceita data e prazo no campo `quando`; a ficha (`agents.md`) foi atualizada.
+
+### Para o Enrico (QA)
+
+Oi. Testes novos: `test_ferramentas_carteira.py` (40) e `test_automacoes_uma_vez.py` (57). Os gabaritos por cargo (`gabaritos.py`) ganharam as ferramentas novas. O evento de auditoria novo é `AUTOMACAO_PAUSADA_PERDIDA`. Uma nota: `catalogo.FRASE_MINIMA` passou de 30 para 25 porque o índice dos cargos com mais ferramentas já está no limite de 5.800 caracteres.

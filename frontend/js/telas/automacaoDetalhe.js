@@ -5,7 +5,7 @@ import { h } from "../util.js";
 import { icone } from "../icones.js";
 import { carregando, caixaErro } from "./componentes.js";
 import {
-  FALHAS, MAXIMO_DE_FALHAS, MOTIVOS_DA_EXECUCAO, MOTIVOS_DA_PAUSA, ORIGENS_DA_EXECUCAO, SITUACOES, acompanharExecucao, confirmarExclusao,
+  FALHAS, MAXIMO_DE_FALHAS, execucaoUnicaEncerrada, MOTIVOS_DA_EXECUCAO, MOTIVOS_DA_PAUSA, ORIGENS_DA_EXECUCAO, SITUACOES, acompanharExecucao, confirmarExclusao,
   criadaPeloChat, duracao, estadoDaAutomacao, interruptor, pausadaComProblema, selo, seloDaSituacao, seloDoEstado, textoDoMomento,
 } from "./automacaoPecas.js";
 
@@ -124,12 +124,14 @@ export function telaDetalheDeAutomacao({ automacaoId, consulta, ir, atualizarSel
     );
   }
 
+  const situacaoSemProxima = (a) => ({ concluida: "Já rodou", perdida: "Não rodou" })[a.motivo_pausa] ?? "Pausada";
+
   function cartaoDaAgenda(a) {
     return h("section", { class: "cartao", "aria-labelledby": "titulo-agenda" },
       h("div", { class: "cartao-titulo" }, h("h2", { id: "titulo-agenda" }, "Agenda")),
       h("dl", { class: "dados" },
         dado("Quando", a.agenda_texto),
-        dado("Próxima execução", a.ativa && a.proxima_execucao ? textoDoMomento(a.proxima_execucao) : "Pausada"),
+        dado("Próxima execução", a.ativa && a.proxima_execucao ? textoDoMomento(a.proxima_execucao) : situacaoSemProxima(a)),
         dado("Fuso", "Horário de Brasília"),
       ),
     );
@@ -145,7 +147,9 @@ export function telaDetalheDeAutomacao({ automacaoId, consulta, ir, atualizarSel
       a.ativa ? null : h("div", { class: `aviso-pausa grande ${problema ? "erro" : ""}`, role: "note" },
         icone(problema ? "alerta" : "info"),
         h("span", { class: "texto-faixa" }, MOTIVOS_DA_PAUSA[a.motivo_pausa] ?? "Pausada."),
-        h("button", { class: "botao pequeno primario", type: "button", "data-controle": "retomar", onclick: () => alternar(true) }, "Retomar"),
+        execucaoUnicaEncerrada(a)
+          ? h("a", { class: "botao pequeno primario", href: `#/automacoes/${a.id}/editar`, "data-controle": "agendar-de-novo" }, "Agendar de novo")
+          : h("button", { class: "botao pequeno primario", type: "button", "data-controle": "retomar", onclick: () => alternar(true) }, "Retomar"),
       ),
       h("dl", { class: "dados" },
         dado("Falhas seguidas", `${falhas} de ${MAXIMO_DE_FALHAS}`),

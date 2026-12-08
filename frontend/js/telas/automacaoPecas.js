@@ -28,6 +28,7 @@ export const FREQUENCIAS = [
   { valor: "diaria", rotulo: "Todo dia" },
   { valor: "dias_uteis", rotulo: "Dias úteis" },
   { valor: "semanal", rotulo: "Semanal" },
+  { valor: "uma_vez", rotulo: "Uma vez" },
 ];
 
 export const SITUACOES = {
@@ -43,7 +44,12 @@ export const MOTIVOS_DA_PAUSA = {
   manual: "Pausada por você.",
   falhas_seguidas: `Pausada depois de ${MAXIMO_DE_FALHAS} falhas seguidas. Veja o histórico e retome quando quiser.`,
   sem_acesso: "Pausada porque você não tem mais acesso a este agente.",
+  concluida: "Já rodou. Uma execução única não se repete: para rodar de novo, agende outra data.",
+  perdida: "Não rodou: a plataforma estava fora do ar no horário e o prazo de 24 horas para rodar atrasada passou.",
 };
+
+/** Execução única que já terminou: rodou ("concluida") ou perdeu o prazo ("perdida"). Não é pausa nem problema da pessoa. */
+export const execucaoUnicaEncerrada = (a) => !a.ativa && ["concluida", "perdida"].includes(a.motivo_pausa);
 
 export const MOTIVOS_DA_EXECUCAO = {
   max_passos: "O agente passou do limite de passos.",
@@ -84,6 +90,14 @@ export function seloDaSituacao(situacao) {
 /** O estado que a pessoa precisa ver primeiro: pausada, rodando, esperando ela, falha na última ou ativa. */
 export function estadoDaAutomacao(a) {
   const ultima = a.ultima_execucao?.situacao;
+  if (!a.ativa && a.motivo_pausa === "concluida") {
+    // A execução única já foi reservada, mas a rodada pode estar andando, esperando a pessoa ou ter falhado.
+    if (ultima === "rodando") return { rotulo: "Rodando agora", classe: "info", rodando: true };
+    if (a.pendencias > 0 || ultima === "aguardando_voce") return { rotulo: "Aguardando você", classe: "aviso", icone: "pergunta" };
+    if (FALHAS.includes(ultima)) return { rotulo: "Falhou", classe: "erro", icone: "alerta" };
+    return { rotulo: "Concluída", classe: "ok", icone: "check" };
+  }
+  if (!a.ativa && a.motivo_pausa === "perdida") return { rotulo: "Não rodou", classe: "aviso", icone: "alerta" };
   if (!a.ativa) return pausadaComProblema(a) ? { rotulo: "Pausada", classe: "erro", icone: "alerta" } : { rotulo: "Pausada", classe: "" };
   if (ultima === "rodando") return { rotulo: "Rodando agora", classe: "info", rodando: true };
   if (a.pendencias > 0 || ultima === "aguardando_voce") return { rotulo: "Aguardando você", classe: "aviso", icone: "pergunta" };
@@ -95,7 +109,8 @@ export const seloDoEstado = (estado) => seloComRotulo(estado, estado.rodando);
 
 // ---------- agenda e horários (sempre no horário de Brasília) ----------
 /** Mesmo texto que o back-end devolve em `agenda_texto`; serve para mostrar a agenda enquanto a pessoa ainda edita. */
-export function textoDaAgenda({ frequencia, dias_semana: dias = [], hora }) {
+export function textoDaAgenda({ frequencia, dias_semana: dias = [], hora, data }) {
+  if (frequencia === "uma_vez") return textoDaExecucaoUnica(data, hora);
   if (frequencia === "diaria") return `Todo dia às ${hora}`;
   if (frequencia === "dias_uteis") return `Dias úteis às ${hora}`;
   const nomes = DIAS_DA_SEMANA.filter((d) => dias.includes(d.valor)).map((d) => d.nome);
@@ -103,6 +118,15 @@ export function textoDaAgenda({ frequencia, dias_semana: dias = [], hora }) {
   const lista = nomes.length === 1 ? nomes[0] : `${nomes.slice(0, -1).join(", ")} e ${nomes.at(-1)}`;
   const soFimDeSemana = dias.every((d) => d >= 5);
   return `${soFimDeSemana ? "Todo" : "Toda"} ${lista} às ${hora}`;
+}
+
+/** "Hoje, 08/12 às 14:01", "Amanhã, 09/12 às 09:00" ou "Uma vez, em 15/12/2026 às 08:00". */
+function textoDaExecucaoUnica(data, hora) {
+  if (!data) return `Escolha o dia, às ${hora}`;
+  const [ano, mes, dia] = data.split("-");
+  if (data === chaveDoDia(partesDe(new Date()))) return `Hoje, ${dia}/${mes} às ${hora}`;
+  if (data === chaveDoDia(partesDe(new Date(Date.now() + DIA_MS)))) return `Amanhã, ${dia}/${mes} às ${hora}`;
+  return `Uma vez, em ${dia}/${mes}/${ano} às ${hora}`;
 }
 
 const formatadorDePartes = new Intl.DateTimeFormat("pt-BR", {
@@ -114,6 +138,9 @@ function partesDe(instante) {
 }
 
 const chaveDoDia = (partes) => `${partes.year}-${partes.month}-${partes.day}`;
+
+/** O dia de hoje em Brasília como AAAA-MM-DD (o `min` do campo de data da execução única). */
+export const hojeEmBrasilia = () => chaveDoDia(partesDe(new Date()));
 
 /** "hoje às 09:00", "amanhã às 09:00", "segunda, 14/12 às 09:00" ou "ontem às 08:30". */
 export function textoDoMomento(iso) {

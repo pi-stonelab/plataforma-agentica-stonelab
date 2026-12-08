@@ -160,6 +160,7 @@ def test_rota_devolve_a_sugestao_no_formato_do_contrato(ambiente):
         "frequencia": "semanal",
         "dias_semana": [0],
         "hora": "09:00",
+        "data": None,
     }
     assert corpo["entendimento"].startswith("Entendi assim: toda segunda às 09:00, o Resumo de Chamados vai fazer")
     assert corpo["confianca"] == "alta"

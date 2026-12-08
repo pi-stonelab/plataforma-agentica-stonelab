@@ -14,6 +14,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app import agenda, automacoes, models
+from app.datas import em_utc
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +71,9 @@ class Agendador:
         """Reserva e entrega as automações ativas que venceram. Devolve quantas.
 
         A reserva é uma atualização condicional da `proxima_execucao`: se outra instância já pegou, nenhuma linha muda
-        e esta pula a automação. A nova data parte de agora, então rodada perdida (API fora do ar) não é recuperada."""
+        e esta pula a automação. A nova data parte de agora, então rodada perdida (API fora do ar) não é recuperada.
+        A execução única é diferente: roda mesmo atrasada, até `automacoes.ATRASO_QUE_AINDA_RODA`; passando disso, ela
+        é encerrada como perdida e não roda. De um jeito ou de outro, a reserva a encerra e ela não repete."""
         agora = self._relogio()
         reservadas = []
         with self._fabrica_de_sessao() as sessao:
@@ -95,8 +98,20 @@ class Agendador:
         return len(reservadas)
 
     def _reservar(self, sessao: Session, automacao: models.Automacao, agora: datetime) -> str | None:
-        """O id da linha da execução, ou None se outra instância reservou antes."""
-        nova = agenda.proxima_execucao(automacao.frequencia, automacao.dias_semana, automacao.hora, agora)
+        """O id da linha da execução, ou None se outra instância reservou antes (ou se a execução única estava velha
+        demais e foi encerrada como perdida)."""
+        unica = automacao.frequencia == agenda.UMA_VEZ
+        perdida = unica and agora - em_utc(automacao.proxima_execucao) > automacoes.ATRASO_QUE_AINDA_RODA
+        if unica:
+            valores = {
+                "ativa": False,
+                "motivo_pausa": automacoes.PAUSA_PERDIDA if perdida else automacoes.PAUSA_CONCLUIDA,
+            }
+        else:
+            nova = agenda.proxima_execucao(
+                automacao.frequencia, automacao.dias_semana, automacao.hora, agora, automacao.data_unica
+            )
+            valores = {"proxima_execucao": nova}
         mudadas = sessao.execute(
             update(models.Automacao)
             .where(
@@ -104,10 +119,15 @@ class Agendador:
                 models.Automacao.proxima_execucao == automacao.proxima_execucao,
                 models.Automacao.ativa.is_(True),
             )
-            .values(proxima_execucao=nova)
+            .values(**valores)
         ).rowcount
         sessao.commit()
         if mudadas != 1:
+            return None
+        if perdida:
+            automacoes.registrar_ciclo(
+                f"AUTOMACAO_PAUSADA_{automacoes.PAUSA_PERDIDA.upper()}", automacao.dono_id, automacao.id
+            )
             return None
         return automacoes.abrir_execucao(sessao, automacao.id, automacoes.ORIGEM_AGENDA, agora).id
 

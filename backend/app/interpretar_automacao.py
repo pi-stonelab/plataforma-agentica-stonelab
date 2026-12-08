@@ -12,6 +12,7 @@ import unicodedata
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
 
 from seguranca import permissoes as seg
 
@@ -23,6 +24,7 @@ from app.automacoes import (
     validar_instrucao,
     validar_nome,
 )
+from app.datas import BRASILIA
 from app.registro import gravar_uso
 
 logger = logging.getLogger(__name__)
@@ -45,6 +47,8 @@ DEDUCAO_HORA = f"Você não disse o horário: usei {HORA_PADRAO}."
 DEDUCAO_FREQUENCIA = "Você não disse a frequência: usei dias úteis."
 DEDUCAO_MENSAL = "Ainda não há agenda mensal: usei dias úteis."
 DEDUCAO_DIA = f"Você não disse o dia da semana: usei {agenda.NOMES_DOS_DIAS[DIA_PADRAO]}."
+DEDUCAO_MES = "Você não disse o mês: usei o próximo dia {dia} que vem pela frente."
+DEDUCAO_DIAS_DEPOIS = "Você não disse o horário: usei {hora}."
 DEDUCAO_SEM_AGENTE = "Não achei um agente que combine com o pedido: usei o agente geral."
 DEDUCAO_EMPATE = "Mais de um agente combina com o pedido: usei o agente geral."
 DEDUCAO_SEM_AGENTE_DISPONIVEL = "Você não tem agente para executar: escolha um no formulário."
@@ -77,6 +81,36 @@ PADROES_DA_HORA = (
         rf"\bas\s+(?P<horas>[01]?\d|2[0-3])(?=\s*(?:d[aeo]\s+(?:manha|tarde|noite|madrugada)\b|[,.;!?]|$)){PERIODO}"
     ),
 )
+# Execução única: "daqui a 2 horas", "amanhã às 9h", "dia 15/12 às 8h", "próxima segunda às 10h". Só vale se o pedido não
+# for recorrente. Em frase solta, "hoje", "amanhã" e "dia 15" também podem ser assunto do pedido ("chamados de hoje"):
+# por isso pedem hora explícita; no campo "quando" da ferramenta, que só fala de tempo, basta a palavra.
+NUMEROS_POR_EXTENSO = {
+    "um": 1, "uma": 1, "dois": 2, "duas": 2, "tres": 3, "quatro": 4, "cinco": 5, "seis": 6, "dez": 10, "quinze": 15,
+    "vinte": 20, "trinta": 30,
+}
+PADRAO_DAQUI_A = re.compile(
+    r"\b(?:daqui\s+a|daqui|dentro\s+de)\s+(?:(?P<numero>\d{1,3}|"
+    + "|".join(NUMEROS_POR_EXTENSO)
+    + r")\s*(?P<unidade>minutos?|min|horas?|hrs?|h|dias?)|(?P<meia>meia\s+hora))\b"
+)
+# No campo "quando" da ferramenta, "em 2 horas" e "em meia hora" também valem; numa frase solta não ("SLA em 2 horas").
+PADRAO_EM_PRAZO = re.compile(
+    r"\bem\s+(?:(?P<numero>\d{1,3}|" + "|".join(NUMEROS_POR_EXTENSO)
+    + r")\s*(?P<unidade>minutos?|min|horas?|hrs?|h)|(?P<meia>meia\s+hora))\b"
+)
+PADRAO_DEPOIS_DE_AMANHA = re.compile(r"\bdepois\s+de\s+amanha\b")
+PADRAO_AMANHA = re.compile(r"\bamanha\b")
+PADRAO_HOJE = re.compile(r"\bhoje\b")
+PADRAO_PROXIMO_DIA = re.compile(rf"\b(?:proxim[ao])\s+{DIA}|\b{DIA}\s+que\s+vem\b")
+PADRAO_DATA_NUMERICA = re.compile(r"\b(?P<dia>[0-3]?\d)/(?P<mes>[01]?\d)(?:/(?P<ano>\d{4}))?\b")
+NOMES_DOS_MESES = (
+    "janeiro", "fevereiro", "marco", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro",
+    "dezembro",
+)
+PADRAO_DIA_DO_MES = re.compile(
+    r"\b(?:no\s+)?dia\s+(?P<dia>[0-3]?\d)(?:\s+de\s+(?P<mes>" + "|".join(NOMES_DOS_MESES) + r"))?\b"
+)
+PADRAO_RECORRENCIA_COM_DIA = re.compile(rf"\b(?:toda|todas|todo|todos)\s+(?:as\s+|os\s+)?{DIA}")
 PADRAO_MEIO_DIA = re.compile(r"\bmeio[- ]dia\b")
 PADRAO_MEIA_NOITE = re.compile(r"\bmeia[- ]noite\b")
 PALAVRAS_DE_PRAZO = frozenset({"prazo", "ate", "ultimas", "ultimos", "proximas", "proximos", "cada", "dentro"})
@@ -129,6 +163,7 @@ def interpretar(
     candidatos: list[Candidato],
     id_do_geral: str | None,
     reescrever: Callable[[str], tuple[str, str] | None] | None = None,
+    agora: datetime | None = None,
 ) -> dict:
     """A sugestão para a frase (já validada por `validar_frase`), no formato da §7 do plano de automações.
 
@@ -139,7 +174,8 @@ def interpretar(
     deducoes: list[str] = []
     trechos: list[tuple[int, int]] = []
 
-    frequencia, dias, hora = _agenda_da_frase(normal, deducoes, trechos)
+    agora = agora or datetime.now(UTC)
+    frequencia, dias, hora, data = _agenda_da_frase(normal, deducoes, trechos, agora)
     agente, deducao_do_agente = _escolher_agente(normal, candidatos, id_do_geral)
     if deducao_do_agente:
         deducoes.append(deducao_do_agente)
@@ -148,7 +184,7 @@ def interpretar(
     sugestao_do_texto = reescrever(limpa) if reescrever is not None else None
     nome, instrucao = sugestao_do_texto or (nome_da(limpa), limpa)
 
-    texto_da_agenda = agenda.texto_da_agenda(frequencia, dias, hora)
+    texto_da_agenda = agenda.texto_da_agenda(frequencia, dias, hora, data, agenda.hoje_em_brasilia(agora))
     resumo = instrucao if len(instrucao) <= RESUMO_NO_ENTENDIMENTO else instrucao[:RESUMO_NO_ENTENDIMENTO].rstrip() + "…"
     quem = f"o {agente.nome}" if agente else "o agente"
     return {
@@ -159,6 +195,7 @@ def interpretar(
             "frequencia": frequencia,
             "dias_semana": dias,
             "hora": hora,
+            "data": data.isoformat() if data else None,
         },
         "entendimento": f"Entendi assim: {texto_da_agenda[0].lower()}{texto_da_agenda[1:]}, {quem} vai fazer o seguinte: {resumo}",
         "deducoes": deducoes,
@@ -166,14 +203,17 @@ def interpretar(
     }
 
 
-def interpretar_agenda(quando: str) -> tuple[str, list[int], str, list[str]]:
+def interpretar_agenda(
+    quando: str, agora: datetime | None = None
+) -> tuple[str, list[int], str, date | None, list[str]]:
     """Só a agenda de um texto, para quem já separou o "quando" do resto (a ferramenta `criar_automacao`).
 
-    Devolve `(frequencia, dias_semana, hora, deducoes)`, pelas mesmas regras de `interpretar`. Sem modelo."""
+    Devolve `(frequencia, dias_semana, hora, data, deducoes)`, pelas mesmas regras de `interpretar`; `data` só existe na
+    execução única, e aqui "amanhã" e "dia 15" valem sem hora. Sem modelo."""
     normal = _sem_acento(unicodedata.normalize("NFC", quando)).lower()
     deducoes: list[str] = []
-    frequencia, dias, hora = _agenda_da_frase(normal, deducoes, [])
-    return frequencia, dias, hora, deducoes
+    frequencia, dias, hora, data = _agenda_da_frase(normal, deducoes, [], agora or datetime.now(UTC), so_o_quando=True)
+    return frequencia, dias, hora, data, deducoes
 
 
 def reescrever_com_modelo(llm, usuario_id: str) -> Callable[[str], tuple[str, str] | None]:
@@ -209,13 +249,133 @@ def _nome_e_instrucao(texto: str) -> tuple[str, str] | None:
 
 
 # ---------------------------------------------------------------- agenda por regras
-def _agenda_da_frase(normal: str, deducoes: list[str], trechos: list[tuple[int, int]]) -> tuple[str, list[int], str]:
+def _agenda_da_frase(
+    normal: str,
+    deducoes: list[str],
+    trechos: list[tuple[int, int]],
+    agora: datetime,
+    so_o_quando: bool = False,
+) -> tuple[str, list[int], str, date | None]:
+    """`(frequencia, dias_semana, hora, data)`; `data` só na execução única. `so_o_quando`: o texto é só o "quando" de uma
+    ferramenta, então "amanhã" e "dia 15" valem sem hora."""
+    unica = _execucao_unica(normal, deducoes, trechos, agora, so_o_quando)
+    if unica is not None:
+        hora, data = unica
+        return agenda.UMA_VEZ, [], hora, data
     frequencia, dias = _frequencia_e_dias(normal, deducoes, trechos)
     hora = _hora_da_frase(normal, trechos)
     if hora is None:
         deducoes.append(DEDUCAO_HORA)
         hora = HORA_PADRAO
-    return frequencia, dias, hora
+    return frequencia, dias, hora, None
+
+
+def _tem_recorrencia(normal: str) -> bool:
+    return any(
+        padrao.search(normal)
+        for padrao in (
+            PADRAO_DIAS_UTEIS, PADRAO_DIARIA, PADRAO_SEMANAL, PADRAO_MENSAL, PADRAO_INTERVALO, PADRAO_RECORRENCIA_COM_DIA
+        )
+    )
+
+
+def _execucao_unica(
+    normal: str, deducoes: list[str], trechos: list[tuple[int, int]], agora: datetime, so_o_quando: bool
+) -> tuple[str, date] | None:
+    """`(hora, data)` se o texto marca uma execução única; None se não marca ou se pede repetição."""
+    if _tem_recorrencia(normal):
+        return None
+    agora_local = agora.astimezone(BRASILIA)
+    daqui = PADRAO_DAQUI_A.search(normal) or (PADRAO_EM_PRAZO.search(normal) if so_o_quando else None)
+    if daqui:
+        return _daqui_a(daqui, normal, deducoes, trechos, agora_local)
+    achado = _dia_marcado(normal, agora_local.date())
+    if achado is None:
+        return None
+    data, trecho, deducao_do_dia = achado
+    hora_trechos: list[tuple[int, int]] = []
+    hora = _hora_da_frase(normal, hora_trechos)
+    if hora is None and not so_o_quando:
+        return None  # "chamados de hoje": é assunto, não horário
+    trechos.append(trecho)
+    trechos.extend(hora_trechos)
+    if deducao_do_dia:
+        deducoes.append(deducao_do_dia)
+    if hora is None:
+        deducoes.append(DEDUCAO_HORA)
+        hora = HORA_PADRAO
+    return hora, data
+
+
+def _daqui_a(
+    achado: re.Match, normal: str, deducoes: list[str], trechos: list[tuple[int, int]], agora_local: datetime
+) -> tuple[str, date]:
+    """"Daqui a 2 horas" e "daqui a 30 minutos": o instante vem de agora (arredondado para o minuto seguinte), sem pedir
+    hora. "Daqui a 3 dias" pede a hora, ou usa a padrão."""
+    trechos.append(achado.span())
+    if achado["meia"]:
+        quantidade, unidade = 30, "min"
+    else:
+        quantidade = NUMEROS_POR_EXTENSO.get(achado["numero"]) or int(achado["numero"])
+        unidade = achado["unidade"]
+    if unidade.startswith("dia"):
+        hora = _hora_da_frase(normal, trechos)
+        if hora is None:
+            deducoes.append(DEDUCAO_DIAS_DEPOIS.format(hora=HORA_PADRAO))
+            hora = HORA_PADRAO
+        return hora, agora_local.date() + timedelta(days=quantidade)
+    delta = timedelta(minutes=quantidade) if unidade.startswith("min") else timedelta(hours=quantidade)
+    instante = (agora_local + delta).replace(second=0, microsecond=0) + timedelta(minutes=1)
+    return f"{instante:%H:%M}", instante.date()
+
+
+def _dia_marcado(normal: str, hoje: date) -> tuple[date, tuple[int, int], str | None] | None:
+    """`(data, trecho, dedução)` do primeiro dia que o texto marca (hoje, amanhã, próxima segunda, 15/12, dia 15), ou None."""
+    for padrao, dias in ((PADRAO_DEPOIS_DE_AMANHA, 2), (PADRAO_AMANHA, 1), (PADRAO_HOJE, 0)):
+        achado = padrao.search(normal)
+        if achado:
+            return hoje + timedelta(days=dias), achado.span(), None
+    proximo = PADRAO_PROXIMO_DIA.search(normal)
+    if proximo:
+        dia_da_semana = NOMES_DOS_DIAS_SEM_ACENTO.index(PADRAO_DIA.search(proximo.group())[1])
+        return hoje + timedelta(days=(dia_da_semana - hoje.weekday()) % 7 or 7), proximo.span(), None
+    numerica = PADRAO_DATA_NUMERICA.search(normal)
+    if numerica:
+        data = _data_do_ano(int(numerica["dia"]), int(numerica["mes"]), numerica["ano"], hoje)
+        return (data, numerica.span(), None) if data else None
+    do_mes = PADRAO_DIA_DO_MES.search(normal)
+    if do_mes:
+        dia = int(do_mes["dia"])
+        mes = NOMES_DOS_MESES.index(do_mes["mes"]) + 1 if do_mes["mes"] else None
+        data = _data_do_ano(dia, mes, None, hoje) if mes else _proximo_dia_do_mes(dia, hoje)
+        if data:
+            return data, do_mes.span(), None if mes else DEDUCAO_MES.format(dia=dia)
+    return None
+
+
+def _data_do_ano(dia: int, mes: int, ano: str | None, hoje: date) -> date | None:
+    """A data dia/mes: no ano dado, ou no ano de hoje (ou no seguinte, se este já passou). None se não existe."""
+    try:
+        if ano:
+            return date(int(ano), mes, dia)
+        data = date(hoje.year, mes, dia)
+        return data if data >= hoje else date(hoje.year + 1, mes, dia)
+    except ValueError:
+        return None
+
+
+def _proximo_dia_do_mes(dia: int, hoje: date) -> date | None:
+    """O primeiro `dia` do mês que existe de hoje em diante (hoje conta)."""
+    ano, mes = hoje.year, hoje.month
+    for _ in range(13):
+        try:
+            data = date(ano, mes, dia)
+        except ValueError:
+            data = None
+        if data is not None and data >= hoje:
+            return data
+        ano, mes = (ano + 1, 1) if mes == 12 else (ano, mes + 1)
+    return None
 
 
 def _frequencia_e_dias(normal: str, deducoes: list[str], trechos: list[tuple[int, int]]) -> tuple[str, list[int]]:

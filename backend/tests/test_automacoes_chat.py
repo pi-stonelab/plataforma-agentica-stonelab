@@ -343,6 +343,7 @@ def test_interpretar_entende_a_agenda_e_devolve_o_que_a_previa_mostra(banco):
         "frequencia": "semanal",
         "dias_semana": [0],
         "hora": "09:00",
+        "data": None,
         "agenda_texto": AGENDA_ESPERADA,
         "deducoes": [],
     }

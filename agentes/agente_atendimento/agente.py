@@ -47,10 +47,13 @@ AGENTE_ID = "agente_atendimento"
 FERRAMENTAS_DO_AGENTE = (
     # o lojista: cadastro, contatos, identidade, chamados, conversas e dúvidas frequentes
     "buscar_clientes",
+    "listar_clientes",
+    "resumir_carteira",
     "consultar_cliente",
     "consultar_contatos_lojista",
     "verificar_identidade_contato",
     "listar_chamados_cliente",
+    "listar_chamados_abertos",
     "consultar_chamado",
     "consultar_historico_contato",
     "consultar_base_conhecimento",
@@ -58,6 +61,7 @@ FERRAMENTAS_DO_AGENTE = (
     # vendas, depósitos, agenda de recebíveis, faturas, acordos e contestações
     "consultar_transacoes_cliente",
     "consultar_liquidacoes_cliente",
+    "listar_liquidacoes_com_falha",
     "conferir_liquidacoes",
     "consultar_agenda_recebiveis",
     "consultar_saldo_agenda",

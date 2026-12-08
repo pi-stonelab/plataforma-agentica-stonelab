@@ -6,14 +6,14 @@ import { api } from "../api.js";
 import { h } from "../util.js";
 import { icone } from "../icones.js";
 import { carregando, caixaErro } from "./componentes.js";
-import { DIAS_DA_SEMANA, FREQUENCIAS, textoDaAgenda } from "./automacaoPecas.js";
+import { DIAS_DA_SEMANA, FREQUENCIAS, hojeEmBrasilia, textoDaAgenda } from "./automacaoPecas.js";
 
 const MAXIMO_DA_FRASE = 500;
 const MAXIMO_DA_INSTRUCAO = 1000;
 const MAXIMO_DO_NOME = 80;
 const PREFIXO_DO_ENTENDIMENTO = /^\s*Entendi assim:\s*/i;
 
-const valoresIniciais = () => ({ nome: "", agente_id: "", instrucao: "", frequencia: "dias_uteis", dias_semana: [0], hora: "09:00" });
+const valoresIniciais = () => ({ nome: "", agente_id: "", instrucao: "", frequencia: "dias_uteis", dias_semana: [0], hora: "09:00", data: "" });
 
 const comInicialMaiuscula = (texto) => texto.charAt(0).toUpperCase() + texto.slice(1);
 
@@ -142,6 +142,8 @@ export function telaFormularioDeAutomacao({ automacaoId = null, consulta, ir }) 
       oninput: (e) => { v.instrucao = e.target.value; } }, v.instrucao);
     const hora = h("input", { class: "entrada campo-hora", id: "automacao-hora", type: "time", required: true, value: v.hora, oninput: (e) => { v.hora = e.target.value; atualizarAgenda(); } });
 
+    const data = h("input", { class: "entrada campo-hora", id: "automacao-data", type: "date", min: hojeEmBrasilia(), value: v.data, oninput: (e) => { v.data = e.target.value; atualizarAgenda(); } });
+    const blocoDaData = h("div", { class: "campo" }, h("label", { for: "automacao-data" }, "Em que dia?"), data);
     const previaDaAgenda = h("p", { class: "agenda-previa", role: "status" });
     const blocoDosDias = h("fieldset", { class: "grupo-opcoes" },
       h("legend", {}, "Em quais dias?"),
@@ -175,6 +177,7 @@ export function telaFormularioDeAutomacao({ automacaoId = null, consulta, ir }) 
 
     function atualizarAgenda() {
       blocoDosDias.hidden = v.frequencia !== "semanal";
+      blocoDaData.hidden = v.frequencia !== "uma_vez";
       previaDaAgenda.textContent = `Vai rodar: ${textoDaAgenda({ ...v, hora: v.hora || "--:--" }).toLowerCase()} (horário de Brasília).`;
     }
 
@@ -187,6 +190,7 @@ export function telaFormularioDeAutomacao({ automacaoId = null, consulta, ir }) 
         frequencia: v.frequencia,
         dias_semana: v.frequencia === "semanal" ? v.dias_semana : [],
         hora: v.hora,
+        data: v.frequencia === "uma_vez" ? v.data : null,
       };
       if (!editando()) return novo;
       const mudou = {};
@@ -201,6 +205,7 @@ export function telaFormularioDeAutomacao({ automacaoId = null, consulta, ir }) 
     async function salvar(testar) {
       erro.hidden = true;
       if (v.frequencia === "semanal" && !v.dias_semana.length) return mostrarErro("Escolha ao menos um dia da semana.");
+      if (v.frequencia === "uma_vez" && !v.data) return mostrarErro("Escolha o dia da execução.");
       botoes.forEach((b) => { b.disabled = true; });
       try {
         const pedido = corpoDoPedido();
@@ -245,6 +250,7 @@ export function telaFormularioDeAutomacao({ automacaoId = null, consulta, ir }) 
         blocoDaFrequencia,
         h("div", { class: "campo" }, h("label", { for: "automacao-hora" }, "Que horas?"), hora),
       ),
+      blocoDaData,
       blocoDosDias,
       previaDaAgenda,
       h("p", { class: "caixa-info nota-automacao", role: "note" }, icone("escudo"),
@@ -279,14 +285,14 @@ export function telaFormularioDeAutomacao({ automacaoId = null, consulta, ir }) 
       ]);
       estado.agentes = agentes.filter((a) => a.acoes.includes("EXECUTAR") && a.ativo);
       if (automacao) {
-        const { nome, agente_id, instrucao, frequencia, dias_semana, hora } = automacao;
+        const { nome, agente_id, instrucao, frequencia, dias_semana, hora, data } = automacao;
         estado.original = automacao;
-        estado.valores = { nome, agente_id, instrucao, frequencia, dias_semana: dias_semana ?? [], hora };
+        estado.valores = { nome, agente_id, instrucao, frequencia, dias_semana: dias_semana ?? [], hora, data: data ?? "" };
       }
       estado.sugestao = sugestoes.find((s) => s.id === sugestaoId) ?? null;
       if (estado.sugestao) {
-        const { nome, agente_id, instrucao, frequencia, dias_semana, hora } = estado.sugestao;
-        estado.valores = { nome, agente_id, instrucao, frequencia, dias_semana: dias_semana ?? [], hora };
+        const { nome, agente_id, instrucao, frequencia, dias_semana, hora, data } = estado.sugestao;
+        estado.valores = { nome, agente_id, instrucao, frequencia, dias_semana: dias_semana ?? [], hora, data: data ?? "" };
       }
     } catch (erro) {
       corpo.replaceChildren(caixaErro(erro, iniciar), h("a", { class: "botao", href: "#/automacoes" }, "Voltar às automações"));

@@ -1,15 +1,16 @@
 # ferramentas/ (frente 4: Pedro)
 
 Catálogo das ações que o agente pode pedir, a regra de quem pode usar cada uma e a ligação com os dados da Stone
-simulada (`mock/`). Hoje são 68 ferramentas em 8 áreas, todas ativas. Ativa quer dizer com lógica no `func.py`: as de
+simulada (`mock/`). Hoje são 72 ferramentas em 8 áreas, todas ativas. Ativa quer dizer com lógica no `func.py`: as de
 integração externa (Jira, Slack, Telegram, e-mail, Google, Microsoft e anexos) só funcionam com a integração ligada no
 .env.
 
 Ativas:
-- atendimento: `consultar_cliente`, `buscar_clientes`, `consultar_contatos_lojista`, `listar_chamados_cliente`,
+- atendimento: `consultar_cliente`, `buscar_clientes`, `listar_clientes`, `resumir_carteira`, `consultar_contatos_lojista`,
+  `listar_chamados_cliente`, `listar_chamados_abertos`,
   `consultar_chamado`, `consultar_historico_contato`, `consultar_base_conhecimento`, `verificar_identidade_contato` e
   `resumir_satisfacao`;
-- financeiro: `consultar_transacoes_cliente`, `consultar_liquidacoes_cliente`, `consultar_agenda_recebiveis`,
+- financeiro: `consultar_transacoes_cliente`, `consultar_liquidacoes_cliente`, `listar_liquidacoes_com_falha`, `consultar_agenda_recebiveis`,
   `consultar_saldo_agenda`, `conferir_liquidacoes`, `listar_contestacoes_cliente`,
   `consultar_taxa_contestacao_cliente`, `listar_faturas_em_atraso`, `listar_acordos`, `calcular_multa_atraso`,
   `calcular_parcelas` e `simular_antecipacao`;

@@ -1,10 +1,11 @@
 """Tabelas da plataforma. Os dados sintéticos (lojistas, funcionários) moram no banco do mock."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from sqlalchemy import (
     JSON,
     Boolean,
+    Date,
     DateTime,
     Float,
     ForeignKey,
@@ -172,12 +173,14 @@ class Automacao(Base):
     agente_id: Mapped[str] = mapped_column(ForeignKey("agentes.id"))
     nome: Mapped[str] = mapped_column(String(80))
     instrucao: Mapped[str] = mapped_column(Text)  # vai ao agente como a pergunta do turno; sem dado pessoal
-    frequencia: Mapped[str] = mapped_column(String(16))  # diaria, dias_uteis ou semanal
+    frequencia: Mapped[str] = mapped_column(String(16))  # diaria, dias_uteis, semanal ou uma_vez
     dias_semana: Mapped[list] = mapped_column(Json, default=list)  # 0 = segunda ... 6 = domingo; só na semanal
     hora: Mapped[str] = mapped_column(String(5))  # "HH:MM", horário de Brasília
+    data_unica: Mapped[date | None] = mapped_column(Date)  # o dia (Brasília) da agenda uma_vez; vazio nas outras
     criada_por: Mapped[str] = mapped_column(String(8), default="tela")  # tela ou chat (a ferramenta criar_automacao)
     ativa: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
-    motivo_pausa: Mapped[str | None] = mapped_column(String(20))  # manual, falhas_seguidas ou sem_acesso
+    # manual, falhas_seguidas, sem_acesso; na agenda uma_vez também concluida (já rodou) ou perdida (a API estava fora)
+    motivo_pausa: Mapped[str | None] = mapped_column(String(20))
     falhas_seguidas: Mapped[int] = mapped_column(Integer, default=0)
     proxima_execucao: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)  # UTC
     criada_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)

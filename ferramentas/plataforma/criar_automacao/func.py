@@ -56,6 +56,7 @@ class CriarAutomacao(FerramentaComConfirmacao):
             "frequencia": entendido["frequencia"],
             "dias_semana": entendido["dias_semana"],
             "hora": entendido["hora"],
+            "data": entendido.get("data"),
             "deducoes": entendido["deducoes"],
         }
         previa = {
@@ -73,7 +74,7 @@ class CriarAutomacao(FerramentaComConfirmacao):
 
     def efetivar(self, conteudo, usuario):
         dados = {
-            campo: conteudo[campo] for campo in ("nome", "instrucao", "frequencia", "dias_semana", "hora")
+            campo: conteudo.get(campo) for campo in ("nome", "instrucao", "frequencia", "dias_semana", "hora", "data")
         }
         try:
             criada = encaixe.criar(usuario.id_usuario, conteudo["agente_id"], dados)

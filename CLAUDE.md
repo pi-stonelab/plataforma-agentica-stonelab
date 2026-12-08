@@ -56,7 +56,7 @@ Rotas em `backend/app/rotas/conectores.py` (formato em `frontend/CONTRATO_API.md
 com endereço digitado, a confirmação exige `destinatario_conferido` (ou o endereço digitado de novo, se o texto leva dado sensível), e cada pessoa envia até 5 e-mails em 10 minutos. Admin e Auditor veem só a plataforma; Gestor de Acessos não usa conectores.
 
 ## Automações
-Uma automação é um agente que roda sozinho numa agenda (diária, dias úteis ou semanal, horário de Brasília), com o acesso de quem a criou.
+Uma automação é um agente que roda sozinho numa agenda (diária, dias úteis, semanal ou uma vez só numa data marcada, horário de Brasília), com o acesso de quem a criou.
 Cada execução vira uma conversa com `origem = "automacao"`. Como ninguém acompanha, o dono é conferido de novo a cada execução, escrita direta fica de fora
 (`catalogo.ferramentas_para_automacao`) e escrita em duas fases só gera a prévia, que espera sem prazo até a pessoa decidir. Três falhas seguidas ou
 perda de acesso pausam a automação. Rotas em `backend/app/rotas/automacoes.py` (formato em `frontend/CONTRATO_API.md`, 6.7) e desenho em

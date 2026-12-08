@@ -7,7 +7,7 @@ Este módulo não importa `rotas/conversas.py`: é o chat que chama `atualizar_e
 import logging
 import re
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from ferramentas import catalogo, confirmacoes, mascara
 from ferramentas.automacoes_da_plataforma import (
@@ -48,6 +48,8 @@ ORIGEM_DA_CONVERSA = confirmacoes.ORIGEM_AUTOMACAO
 PAUSA_MANUAL = "manual"
 PAUSA_FALHAS_SEGUIDAS = "falhas_seguidas"
 PAUSA_SEM_ACESSO = "sem_acesso"
+PAUSA_CONCLUIDA = "concluida"  # só na agenda uma_vez: já rodou
+PAUSA_PERDIDA = "perdida"  # só na agenda uma_vez: a API estava fora e o prazo de rodar atrasada passou
 
 MOTIVO_SEM_ACESSO = "sem_acesso"
 MOTIVO_ERRO_INTERNO = "erro_interno"
@@ -60,6 +62,7 @@ CRIADA_PELA_TELA = "tela"
 CRIADA_PELO_CHAT = "chat"
 
 LIMITE_DE_ATIVAS = 10
+ATRASO_QUE_AINDA_RODA = timedelta(hours=24)  # a execução única que venceu com a API fora ainda roda até esse atraso
 FALHAS_PARA_PAUSAR = 3
 EXECUCOES_NO_DETALHE = 20
 RODANDO_VALE_POR = timedelta(hours=1)  # "rodando" mais velho que isso é linha esquecida, não uma rodada em andamento
@@ -115,9 +118,21 @@ def validar_quando(quando: str) -> str:
     return texto_sem_dado_pessoal(quando, LIMITE_DO_QUANDO, MENSAGEM_QUANDO_VAZIO, MENSAGEM_QUANDO_LONGO)
 
 
-def validar_agenda(frequencia, dias_semana, hora) -> tuple[str, list[int], str]:
+def validar_agenda(frequencia, dias_semana, hora, data=None) -> tuple[str, list[int], str, date | None]:
+    """`(frequencia, dias_semana, hora, data)` normalizados. `data` só existe na agenda `uma_vez`."""
     try:
-        return agenda.validar(frequencia, dias_semana, hora)
+        frequencia, dias, hora = agenda.validar(frequencia, dias_semana, hora)
+        return frequencia, dias, hora, agenda.validar_data(frequencia, data)
+    except ValueError as erro:
+        raise AutomacaoInvalida(str(erro)) from None
+
+
+def exigir_horario_adiante(frequencia: str, instante: datetime) -> None:
+    """A execução única precisa estar à frente (`agenda.ANTECEDENCIA_MINIMA`); as recorrentes sempre estão."""
+    if frequencia != agenda.UMA_VEZ:
+        return
+    try:
+        agenda.exigir_adiante(instante, datetime.now(UTC))
     except ValueError as erro:
         raise AutomacaoInvalida(str(erro)) from None
 
@@ -147,7 +162,14 @@ def novo_id_de_automacao() -> str:
 
 def proxima_execucao_de(automacao: models.Automacao, depois_de: datetime | None = None) -> datetime:
     return agenda.proxima_execucao(
-        automacao.frequencia, automacao.dias_semana, automacao.hora, depois_de or datetime.now(UTC)
+        automacao.frequencia, automacao.dias_semana, automacao.hora, depois_de or datetime.now(UTC), automacao.data_unica
+    )
+
+
+def texto_da_agenda_de(automacao: models.Automacao) -> str:
+    """"Todo dia às 09:00", "Amanhã, 09/12 às 09:00": a agenda como a pessoa lê."""
+    return agenda.texto_da_agenda(
+        automacao.frequencia, automacao.dias_semana, automacao.hora, automacao.data_unica, agenda.hoje_em_brasilia()
     )
 
 
@@ -161,14 +183,16 @@ def criar_automacao(
     frequencia: str,
     dias_semana: list[int],
     hora: str,
+    data: str | None = None,
     ativa: bool = True,
     criada_por: str = CRIADA_PELA_TELA,
 ) -> models.Automacao:
     """Cria a automação com as regras de toda criação (a rota `POST /automacoes` e a ferramenta `criar_automacao`):
-    texto sem dado pessoal, agenda válida, agente que a pessoa executa e vaga entre as ativas. Grava e devolve a linha."""
+    texto sem dado pessoal, agenda válida (e, na execução única, à frente), agente que a pessoa executa e vaga entre as
+    ativas. Grava e devolve a linha."""
     nome = validar_nome(nome)
     instrucao = validar_instrucao(instrucao)
-    frequencia, dias, hora = validar_agenda(frequencia, dias_semana, hora)
+    frequencia, dias, hora, dia = validar_agenda(frequencia, dias_semana, hora, data)
     exigir_agente_executavel(sessao, acesso, agente_id)
     if ativa:
         exigir_vaga(sessao, acesso.conta.id)
@@ -182,11 +206,14 @@ def criar_automacao(
         frequencia=frequencia,
         dias_semana=dias,
         hora=hora,
+        data_unica=dia,
         ativa=ativa,
         motivo_pausa=None if ativa else PAUSA_MANUAL,
         criada_por=criada_por,
     )
     automacao.proxima_execucao = proxima_execucao_de(automacao)
+    if ativa:
+        exigir_horario_adiante(frequencia, automacao.proxima_execucao)
     registrar_ciclo("AUTOMACAO_CRIADA", acesso.conta.id, automacao.id)
     sessao.add(automacao)
     sessao.commit()

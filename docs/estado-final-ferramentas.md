@@ -1,6 +1,6 @@
 # Estado final das ferramentas (24/11, com as atualizações de Conectores em 04/12 e do Jira em 07/12)
 
-Frente 4 (Ferramentas e Integrações). Números tirados de `catalogo.carregar()`: 68 ferramentas em 8 áreas, todas
+Frente 4 (Ferramentas e Integrações). Números tirados de `catalogo.carregar()`: 72 ferramentas em 8 áreas, todas
 ativas (39 de leitura, 25 de escrita, 4 de cálculo). Das 25 escritas, 23 são em duas fases (prévia e confirmação) e duas gravam direto: `solicitar_ferramenta_ausente` e
 `entregar_arquivo` (só gera um arquivo para a própria pessoa). Ativa quer dizer com lógica no `func.py`; as de integração externa só respondem com a integração
 ligada no `.env`.

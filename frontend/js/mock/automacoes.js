@@ -40,8 +40,20 @@ const valeNoDia = ({ frequencia, dias_semana: dias }, diaDaSemanaUtc) => {
 
 const instanteDeBrasilia = (ano, mes, dia, hora, minuto) => Date.UTC(ano, mes, dia, hora, minuto) + BRASILIA_MS;
 
+const dataDeBrasilia = (instante) => new Date(instante - BRASILIA_MS).toISOString().slice(0, 10);
+
+function instanteDaData(data, hora) {
+  const [ano, mes, dia] = data.split("-").map(Number);
+  const [h, minuto] = hora.split(":").map(Number);
+  return instanteDeBrasilia(ano, mes - 1, dia, h, minuto);
+}
+
 /** Os instantes da agenda a partir de `desde` (exclusive), em ordem, até `quantidade`. */
 function proximasOcorrencias(automacao, quantidade, desde = Date.now()) {
+  if (automacao.frequencia === "uma_vez") {
+    const instante = instanteDaData(automacao.data, automacao.hora);
+    return instante > desde ? [instante] : [];
+  }
   const [hora, minuto] = automacao.hora.split(":").map(Number);
   const relogio = new Date(desde - BRASILIA_MS);
   const achadas = [];
@@ -54,6 +66,10 @@ function proximasOcorrencias(automacao, quantidade, desde = Date.now()) {
 
 /** As ocorrências já passadas, da mais recente para a mais antiga. */
 function ocorrenciasAnteriores(automacao, quantidade, ate = Date.now()) {
+  if (automacao.frequencia === "uma_vez") {
+    const instante = instanteDaData(automacao.data, automacao.hora);
+    return instante < ate ? [instante] : [];
+  }
   const [hora, minuto] = automacao.hora.split(":").map(Number);
   const relogio = new Date(ate - BRASILIA_MS);
   const achadas = [];
@@ -74,7 +90,13 @@ function rotuloDaData(instante) {
   return `${doisDigitos(d.getUTCDate())}/${doisDigitos(d.getUTCMonth() + 1)} ${doisDigitos(d.getUTCHours())}:${doisDigitos(d.getUTCMinutes())}`;
 }
 
-function textoDaAgenda({ frequencia, dias_semana: dias, hora }) {
+function textoDaAgenda({ frequencia, dias_semana: dias, hora, data }) {
+  if (frequencia === "uma_vez") {
+    const [ano, mes, dia] = data.split("-");
+    if (data === dataDeBrasilia(Date.now())) return `Hoje, ${dia}/${mes} às ${hora}`;
+    if (data === dataDeBrasilia(Date.now() + 86400000)) return `Amanhã, ${dia}/${mes} às ${hora}`;
+    return `Uma vez, em ${dia}/${mes}/${ano} às ${hora}`;
+  }
   if (frequencia === "diaria") return `Todo dia às ${hora}`;
   if (frequencia === "dias_uteis") return `Dias úteis às ${hora}`;
   const nomes = [...dias].sort().map((d) => NOMES_DOS_DIAS[d]);
@@ -179,6 +201,10 @@ const TRECHO_DA_AGENDA = new RegExp(`(?<![a-z0-9])(?:${[
   `(?:(?:nas?|aos?|as?)\\s+)?(?:${DIAS_SEM_ACENTO})s?(?:-feira)?`,
   "(?:(?:as|a|ao)\\s+)?(?:\\d{1,2}(?::\\d{2}|h(?:\\s*\\d{2})?)|meio[- ]dia)(?:\\s+(?:da|de)\\s+(?:manha|tarde|noite|madrugada))?",
   "(?:as|a|ao)\\s+\\d{1,2}\\s*horas?",
+  "daqui\\s+a\\s+(?:\\d{1,3}|uma?|duas?|tres|quatro|cinco|seis|dez|meia)\\s*(?:horas?|minutos?|min|dias?)",
+  "depois\\s+de\\s+amanha",
+  "amanha",
+  "\\d{1,2}/\\d{1,2}(?:/\\d{4})?",
 ].join("|")})(?![a-z0-9])`, "g");
 
 /** O que a mensagem pede, sem a parte da agenda. Vazio quando a mensagem só diz quando rodar. */
@@ -220,8 +246,45 @@ function escolherAgente(texto, agentes) {
   };
 }
 
+const NUMEROS_POR_EXTENSO = { um: 1, uma: 1, dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, dez: 10, meia: 0.5 };
+
+/** "Daqui a 2 horas", "amanhã às 9h", "dia 15/12 às 8h": uma execução só. Null se o texto pede repetição ou não marca um dia. */
+function lerExecucaoUnica(texto, agora = Date.now()) {
+  if (lerFrequencia(texto)) return null;
+  const deducoes = [];
+  const comHoraPadrao = (resto) => lerHora(resto) ?? (deducoes.push("você não disse o horário: usei 09:00"), "09:00");
+  const daqui = texto.match(/daqui a (\d{1,3}|uma?|duas?|tres|quatro|cinco|seis|dez|meia)\s*(horas?|minutos?|min|dias?)\b/);
+  if (daqui) {
+    const quantidade = NUMEROS_POR_EXTENSO[daqui[1]] ?? Number(daqui[1]);
+    if (daqui[2].startsWith("dia")) {
+      return { frequencia: "uma_vez", dias_semana: [], hora: comHoraPadrao(texto.replace(daqui[0], "")), data: dataDeBrasilia(agora + quantidade * 86400000), deducoes };
+    }
+    const unidade = daqui[2].startsWith("min") ? 60000 : 3600000;
+    const instante = Math.floor((agora + quantidade * unidade) / 60000) * 60000 + 60000;
+    const relogio = new Date(instante - BRASILIA_MS).toISOString();
+    return { frequencia: "uma_vez", dias_semana: [], hora: relogio.slice(11, 16), data: relogio.slice(0, 10), deducoes };
+  }
+  const dia = texto.match(/\b(depois de amanha|amanha)\b/);
+  if (dia) {
+    const data = dataDeBrasilia(agora + (dia[1] === "amanha" ? 1 : 2) * 86400000);
+    return { frequencia: "uma_vez", dias_semana: [], hora: comHoraPadrao(texto.replace(dia[0], "")), data, deducoes };
+  }
+  const numerica = texto.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?\b/);
+  if (numerica) {
+    const hoje = dataDeBrasilia(agora);
+    const mes = doisDigitos(Number(numerica[2]));
+    const dia = doisDigitos(Number(numerica[1]));
+    let ano = numerica[3] ?? hoje.slice(0, 4);
+    if (!numerica[3] && `${ano}-${mes}-${dia}` < hoje) ano = String(Number(ano) + 1);
+    return { frequencia: "uma_vez", dias_semana: [], hora: comHoraPadrao(texto.replace(numerica[0], "")), data: `${ano}-${mes}-${dia}`, deducoes };
+  }
+  return null;
+}
+
 /** A agenda que o texto diz. O que faltar vira dedução: sem horário, 09:00; sem frequência, dias úteis. */
 function lerAgenda(texto) {
+  const unica = lerExecucaoUnica(texto);
+  if (unica) return unica;
   const deducoes = [];
   const agenda = lerFrequencia(texto) ?? (deducoes.push("você não disse com que frequência: usei dias úteis"), { frequencia: "dias_uteis", dias_semana: [] });
   const hora = lerHora(texto) ?? (deducoes.push("você não disse o horário: usei 09:00"), "09:00");
@@ -396,14 +459,22 @@ export function criarAutomacoesMock({ banco, salvar, novoId, enviadoPorDe }) {
     };
   }
 
+  /** A execução única que já passou do horário termina como concluída (no servidor, quem faz isso é o agendador). */
+  function encerrarUnicaVencida(automacao) {
+    if (automacao.frequencia !== "uma_vez" || !automacao.ativa || instanteDaData(automacao.data, automacao.hora) > Date.now()) return;
+    Object.assign(automacao, { ativa: false, motivo_pausa: "concluida" });
+  }
+
   function paraApi(automacao) {
+    encerrarUnicaVencida(automacao);
     const ultima = ultimaExecucao(automacao);
     return {
       id: automacao.id, nome: automacao.nome, agente_id: automacao.agente_id, agente_nome: agenteDe(automacao.agente_id)?.nome ?? "Agente removido",
       instrucao: automacao.instrucao, frequencia: automacao.frequencia, dias_semana: automacao.dias_semana, hora: automacao.hora,
+      data: automacao.data ?? null,
       agenda_texto: textoDaAgenda(automacao),
       ativa: automacao.ativa, motivo_pausa: automacao.motivo_pausa, falhas_seguidas: automacao.falhas_seguidas,
-      proxima_execucao: automacao.ativa ? isoDeBrasilia(proximasOcorrencias(automacao, 1)[0]) : null,
+      proxima_execucao: automacao.ativa && proximasOcorrencias(automacao, 1)[0] ? isoDeBrasilia(proximasOcorrencias(automacao, 1)[0]) : null,
       ultima_execucao: ultima ? { id: ultima.id, situacao: ultima.situacao, inicio: isoDeBrasilia(Date.parse(ultima.inicio)), conversa_id: ultima.conversa_id } : null,
       pendencias: automacao.execucoes.filter((e) => e.situacao === "aguardando_voce").length,
       criada_por: automacao.criada_por ?? "tela",
@@ -434,7 +505,7 @@ export function criarAutomacoesMock({ banco, salvar, novoId, enviadoPorDe }) {
       dados.agente_id = agente.id;
     }
     if (exigido("frequencia")) {
-      if (!["diaria", "dias_uteis", "semanal"].includes(corpo.frequencia)) throw erro("Escolha a frequência: todo dia, dias úteis ou semanal.");
+      if (!["diaria", "dias_uteis", "semanal", "uma_vez"].includes(corpo.frequencia)) throw erro("Escolha a frequência: todo dia, dias úteis, semanal ou uma vez.");
       dados.frequencia = corpo.frequencia;
     }
     if (exigido("dias_semana") || dados.frequencia) {
@@ -446,6 +517,13 @@ export function criarAutomacoesMock({ banco, salvar, novoId, enviadoPorDe }) {
       dados.hora = corpo.hora;
     }
     if (dados.frequencia === "semanal" && !dados.dias_semana?.length) throw erro("Escolha ao menos um dia da semana.");
+    if (dados.frequencia && dados.frequencia !== "uma_vez") dados.data = null;
+    if (exigido("data") || dados.frequencia === "uma_vez") {
+      if (dados.frequencia === "uma_vez" || (!dados.frequencia && corpo.data)) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(corpo.data ?? "")) throw erro("Escolha o dia da execução.");
+        dados.data = corpo.data;
+      }
+    }
     return dados;
   }
 
@@ -479,9 +557,17 @@ export function criarAutomacoesMock({ banco, salvar, novoId, enviadoPorDe }) {
     return automacao;
   }
 
+  const MENSAGEM_ANTECEDENCIA = "Esse horário já passou ou está a menos de 5 minutos. Escolha um horário mais à frente.";
+
+  /** A execução única precisa estar pelo menos 5 minutos à frente. */
+  function conferirAdiante({ frequencia, data, hora }) {
+    if (frequencia === "uma_vez" && instanteDaData(data, hora) < Date.now() + 5 * 60000) throw new ErroApi(422, MENSAGEM_ANTECEDENCIA, "validacao");
+  }
+
   function criar(usuario, corpo) {
     exigirPerfil(usuario);
     const dados = validar(corpo ?? {}, usuario, { parcial: false });
+    if (corpo?.ativa !== false) conferirAdiante(dados);
     const ativa = corpo?.ativa !== false;
     if (ativa) conferirLimite(usuario);
     return paraApi(guardar(usuario, dados, { ativa, criadaPor: "tela" }));
@@ -502,6 +588,9 @@ export function criarAutomacoesMock({ banco, salvar, novoId, enviadoPorDe }) {
     if (automacao.frequencia === "semanal" && !(dados.dias_semana ?? automacao.dias_semana).length && !dados.frequencia) {
       throw new ErroApi(422, "Escolha ao menos um dia da semana.", "validacao");
     }
+    const final = { ...automacao, ...dados };
+    const mudouAAgenda = ["frequencia", "hora", "data"].some((campo) => campo in dados);
+    if (final.ativa !== false && (mudouAAgenda || dados.ativa === true)) conferirAdiante(final);
     Object.assign(automacao, dados);
     salvar();
     return paraApi(automacao);
@@ -591,7 +680,7 @@ export function criarAutomacoesMock({ banco, salvar, novoId, enviadoPorDe }) {
     const novo = texto.replace(PEDIDO_DE_CRIAR, "").trim();
     const { pedido, foco } = juntarPedidos(anterior?.pedido, tirarAAgenda(novo));
     const sentenca = `${anterior?.agenda ?? ""} ${semAcento(novo)}`.trim();
-    const temAgenda = Boolean(lerFrequencia(sentenca) || lerHora(sentenca));
+    const temAgenda = Boolean(lerFrequencia(sentenca) || lerHora(sentenca) || lerExecucaoUnica(sentenca));
     if (!pedido) return { pergunta: temAgenda ? PERGUNTA_DO_QUE : PERGUNTA_DO_QUE_E_DO_QUANDO, guardar: { pedido: null, agenda: sentenca } };
     if (!temAgenda) return { pergunta: PERGUNTA_DO_QUANDO, guardar: { pedido, agenda: sentenca } };
     if (DADO_PESSOAL.some((regra) => regra.test(pedido) || regra.test(novo))) return { erro: MENSAGEM_DADO_PESSOAL };
@@ -613,9 +702,10 @@ export function criarAutomacoesMock({ banco, salvar, novoId, enviadoPorDe }) {
   }
 
   /** O resultado da ferramenta depois da confirmação, no formato de `executar` do motor. */
-  function criarPeloChat(usuario, agenteId, { pedido, nome, frequencia, dias_semana, hora }) {
+  function criarPeloChat(usuario, agenteId, { pedido, nome, frequencia, dias_semana, hora, data }) {
     try {
-      const dados = validar({ nome, agente_id: agenteId, instrucao: pedido, frequencia, dias_semana, hora }, usuario, { parcial: false });
+      const dados = validar({ nome, agente_id: agenteId, instrucao: pedido, frequencia, dias_semana, hora, data }, usuario, { parcial: false });
+      conferirAdiante(dados);
       conferirLimite(usuario);
       const automacao = guardar(usuario, dados, { criadaPor: "chat" });
       return { status: "sucesso", dados: { id: automacao.id, nome: automacao.nome, agenda_texto: textoDaAgenda(automacao) }, mensagem: "", tipo_erro: null };

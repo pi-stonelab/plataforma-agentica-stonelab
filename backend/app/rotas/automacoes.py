@@ -39,6 +39,7 @@ class NovaAutomacao(BaseModel):
     frequencia: str
     dias_semana: list[int] = Field(default_factory=list)
     hora: str
+    data: str | None = None  # AAAA-MM-DD, só na frequência uma_vez
     ativa: bool = True
 
 
@@ -51,6 +52,7 @@ class EdicaoDaAutomacao(BaseModel):
     frequencia: str | None = None
     dias_semana: list[int] | None = None
     hora: str | None = None
+    data: str | None = None
     ativa: bool | None = None
 
 
@@ -98,6 +100,7 @@ def criar_automacao(
         frequencia=pedido.frequencia,
         dias_semana=pedido.dias_semana,
         hora=pedido.hora,
+        data=pedido.data,
         ativa=pedido.ativa,
     )
     return automacao_saida(sessao, automacao, 0)
@@ -163,18 +166,21 @@ def editar_automacao(
     if "agente_id" in enviados and pedido.agente_id != automacao.agente_id:
         automacoes.exigir_agente_executavel(sessao, acesso, pedido.agente_id or "")
         mudancas["agente_id"] = pedido.agente_id
-    muda_a_agenda = bool(enviados & {"frequencia", "dias_semana", "hora"})
+    muda_a_agenda = bool(enviados & {"frequencia", "dias_semana", "hora", "data"})
     if muda_a_agenda:
-        frequencia, dias, hora = automacoes.validar_agenda(
+        frequencia, dias, hora, dia = automacoes.validar_agenda(
             pedido.frequencia if "frequencia" in enviados else automacao.frequencia,
             pedido.dias_semana if "dias_semana" in enviados else automacao.dias_semana,
             pedido.hora if "hora" in enviados else automacao.hora,
+            pedido.data if "data" in enviados else automacao.data_unica,
         )
-        mudancas.update(frequencia=frequencia, dias_semana=dias, hora=hora)
+        mudancas.update(frequencia=frequencia, dias_semana=dias, hora=hora, data_unica=dia)
     ativar = pedido.ativa is True and not automacao.ativa
     pausar = pedido.ativa is False and automacao.ativa
     if ativar:
         automacoes.exigir_vaga(sessao, acesso.conta.id)
+    if (muda_a_agenda or ativar) and (automacao.ativa or ativar) and not pausar:
+        _exigir_execucao_unica_adiante(automacao, mudancas)
 
     eventos = ["AUTOMACAO_EDITADA"] if mudancas else []
     eventos += ["AUTOMACAO_ATIVADA"] if ativar else []
@@ -241,6 +247,18 @@ def rodar_agora(
 
 
 # ---------------------------------------------------------------- apoio
+def _exigir_execucao_unica_adiante(automacao: models.Automacao, mudancas: dict) -> None:
+    """A agenda que vai valer (a atual com as mudanças) não pode ser uma execução única já vencida ou colada em agora."""
+    agenda_final = {
+        campo: mudancas.get(campo, getattr(automacao, campo))
+        for campo in ("frequencia", "dias_semana", "hora", "data_unica")
+    }
+    if agenda_final["frequencia"] != agenda.UMA_VEZ:
+        return
+    instante = agenda.instante_da_data(agenda_final["data_unica"], agenda_final["hora"])
+    automacoes.exigir_horario_adiante(agenda.UMA_VEZ, instante)
+
+
 def automacao_do_dono(sessao: Session, automacao_id: str, dono_id: str) -> models.Automacao:
     """A automação, filtrada pelo dono na própria consulta. De outra pessoa: 404."""
     automacao = sessao.scalar(
@@ -269,7 +287,8 @@ def automacao_saida(sessao: Session, automacao: models.Automacao, pendencias: in
         "frequencia": automacao.frequencia,
         "dias_semana": automacao.dias_semana,
         "hora": automacao.hora,
-        "agenda_texto": agenda.texto_da_agenda(automacao.frequencia, automacao.dias_semana, automacao.hora),
+        "data": automacao.data_unica.isoformat() if automacao.data_unica else None,
+        "agenda_texto": automacoes.texto_da_agenda_de(automacao),
         "ativa": automacao.ativa,
         "motivo_pausa": automacao.motivo_pausa,
         "falhas_seguidas": automacao.falhas_seguidas,

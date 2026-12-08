@@ -232,6 +232,7 @@ def test_confirmar_cria_pelo_encaixe_com_o_que_a_previa_mostrou_e_devolve_o_id(a
                 "frequencia": "semanal",
                 "dias_semana": [0],
                 "hora": "09:00",
+                "data": None,
             },
         )
     ]

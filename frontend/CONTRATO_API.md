@@ -829,7 +829,7 @@ Horas e dias valem no fuso de Brasília.
 {
   "id": "au_01", "nome": "Cobrança de segunda", "agente_id": "ag-cobranca", "agente_nome": "Cobrança e Multas",
   "instrucao": "Liste as faturas em atraso da minha carteira e some o valor devido.",
-  "frequencia": "semanal", "dias_semana": [0], "hora": "09:00",
+  "frequencia": "semanal", "dias_semana": [0], "hora": "09:00", "data": null,
   "agenda_texto": "Toda segunda às 09:00",
   "ativa": true, "motivo_pausa": null, "falhas_seguidas": 0,
   "proxima_execucao": "2026-12-14T09:00:00-03:00",
@@ -839,9 +839,10 @@ Horas e dias valem no fuso de Brasília.
   "criada_em": "2026-11-23T15:10:00-03:00"
 }
 ```
-- `frequencia`: `"diaria"` \| `"dias_uteis"` \| `"semanal"`. `dias_semana`: números de 0 (segunda) a 6 (domingo); só vale em `"semanal"` (ao menos um dia) e vem `[]` nas outras. `hora`: `"HH:MM"`.
+- `frequencia`: `"diaria"` \| `"dias_uteis"` \| `"semanal"` \| `"uma_vez"`. `dias_semana`: números de 0 (segunda) a 6 (domingo); só vale em `"semanal"` (ao menos um dia) e vem `[]` nas outras. `hora`: `"HH:MM"`. `data`: `"AAAA-MM-DD"` (dia no horário de Brasília), obrigatória em `"uma_vez"` e `null` nas outras.
+- **Execução única (`"uma_vez"`)**: roda uma vez, na `data` e `hora`, e não se repete. Na criação ou ao ativar, o horário precisa estar ao menos 5 minutos à frente (`422` com a mensagem em português se não estiver). Ao rodar, a automação fica `ativa: false` com `motivo_pausa: "concluida"`. Se a API estava fora do ar no horário, ela ainda roda até 24 horas depois; passando disso, fica `ativa: false` com `motivo_pausa: "perdida"` e não roda. Nenhum dos dois é falha nem vira faixa na lista; o detalhe troca "Retomar" por "Agendar de novo" (abre a edição, com outra data). Não há aviso novo: o resultado fica no histórico e no selo da automação.
 - `agenda_texto`: a agenda em português, pronta para mostrar ("Todo dia às 09:00", "Dias úteis às 08:30", "Toda segunda e quinta às 09:00"). O front também monta esse texto enquanto a pessoa edita o formulário, com a mesma regra; se os dois divergirem, vale o do back-end depois de salvar.
-- `ativa` e `motivo_pausa`: com `ativa: false`, `motivo_pausa` é `"manual"` (a pessoa pausou), `"falhas_seguidas"` ou `"sem_acesso"` (perdeu o acesso ao agente). Os dois últimos viram faixa vermelha na lista. Com `ativa: true`, é `null`.
+- `ativa` e `motivo_pausa`: com `ativa: false`, `motivo_pausa` é `"manual"` (a pessoa pausou), `"falhas_seguidas"` ou `"sem_acesso"` (perdeu o acesso ao agente), ou, só na execução única, `"concluida"` ou `"perdida"`. Os dois do meio viram faixa vermelha na lista. Com `ativa: true`, é `null`.
 - `proxima_execucao`: ISO 8601 com `-03:00`, ou `null` se pausada.
 - `ultima_execucao`: `null` se nunca rodou. `situacao` como em `ExecucaoAutomacao`.
 - `pendencias`: quantas execuções esperam resposta ou decisão da pessoa (inclui a da `ultima_execucao`, se for o caso).
@@ -872,6 +873,7 @@ Saída `200`: `Automacao[]` da pessoa logada, sem `execucoes`. A tela mostra na 
   "frequencia": "semanal", "dias_semana": [0], "hora": "09:00"
 }
 ```
+Execução única: `"frequencia": "uma_vez", "dias_semana": [], "hora": "14:30", "data": "2026-12-15"`.
 Saída `201`: a `Automacao` criada (`ativa: true`, `criada_por: "tela"`). `ativa` também é aceito (padrão `true`).
 - Erros: `404` se a pessoa não vê o agente (ou ele não existe); `403` se vê, mas não pode executar; `422` com mensagem em português para nome vazio ou com mais de 80 caracteres, instrução vazia ou com mais de 1000, agenda inválida, limite de 10 ativas e **dado pessoal** na instrução (CPF, cartão, e-mail ou telefone; o código do lojista, como `M00001`, pode).
 
@@ -880,7 +882,7 @@ Saída `200`: a `Automacao` mais `execucoes: ExecucaoAutomacao[]`, as 20 última
 A tela de detalhe consulta esta rota a cada poucos segundos enquanto a `ultima_execucao` está `"rodando"`, até terminar.
 
 #### `PATCH /automacoes/{id}`
-Corpo parcial: só os campos que a pessoa mudou (`nome`, `agente_id`, `instrucao`, `frequencia`, `dias_semana`, `hora`, `ativa`). O front **não reenvia** o `agente_id` se ele não mudou, para não revalidar um agente que a pessoa já não pode usar.
+Corpo parcial: só os campos que a pessoa mudou (`nome`, `agente_id`, `instrucao`, `frequencia`, `dias_semana`, `hora`, `data`, `ativa`). O front **não reenvia** o `agente_id` se ele não mudou, para não revalidar um agente que a pessoa já não pode usar.
 `dias_semana: []` com `frequencia` diferente de `"semanal"` é válido. Saída `200`: a `Automacao` (sem `execucoes`; o front mantém o histórico que já tinha).
 - Reativar (`ativa: true`) zera `falhas_seguidas` e `motivo_pausa` e recalcula `proxima_execucao`. Pausar (`ativa: false`) grava `motivo_pausa: "manual"`.
 - Mudar o `agente_id` ou a `instrucao` vale a partir da próxima execução.
@@ -944,7 +946,7 @@ Saída `200`:
   "sugestao": {
     "nome": "Faturas em atraso da carteira", "agente_id": "ag-cobranca",
     "instrucao": "Liste as faturas em atraso da minha carteira e some o valor devido.",
-    "frequencia": "semanal", "dias_semana": [0], "hora": "09:00"
+    "frequencia": "semanal", "dias_semana": [0], "hora": "09:00", "data": null
   },
   "entendimento": "Entendi assim: toda segunda às 09:00, o agente Cobrança e Multas recebe este pedido: Liste as faturas em atraso da minha carteira e some o valor devido.",
   "deducoes": [],
@@ -953,6 +955,7 @@ Saída `200`:
 ```
 - `frase`: até 500 caracteres, sem dado pessoal (`422`, mesma mensagem do `POST /automacoes`).
 - `entendimento`: o texto que o front mostra em "Entendi assim". O front tira o prefixo `Entendi assim:` e põe a primeira letra em maiúscula.
+- Uma frase com data ou prazo ("amanhã às 9h", "daqui a 2 horas", "dia 15/12 às 8h", "próxima segunda às 10h") vira `frequencia: "uma_vez"` com `data`, desde que não peça repetição ("toda segunda"). Dia solto, como "hoje" ou "dia 20", só conta com horário na frase, para não confundir com o assunto ("chamados de hoje"). Sem horário, 09:00 (dedução).
 - `deducoes`: o que a frase não dizia e o back-end escolheu, em frases curtas ("você não disse o horário: usei 09:00"). Cada uma aparece marcada como "deduzido".
 - `confianca`: `"alta"` ou `"baixa"` (duas deduções ou mais). Com `"baixa"`, o quadro "Entendi assim" ganha o destaque de dúvida.
 - A pessoa sempre confere e ajusta antes de salvar: a sugestão nunca cria a automação sozinha.

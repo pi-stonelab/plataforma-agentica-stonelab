@@ -5,9 +5,9 @@ e a ferramenta chama pelas funções deste módulo. Sem encaixe ligado, a ferram
 
 - `interpretar(id_usuario, agente_id, pedido, quando, nome)` confere o que a criação conferiria (acesso da pessoa, agente
   que ela executa, vaga entre as 10 ativas) e devolve a agenda entendida, sem gravar nada: `nome`, `agente_nome`,
-  `frequencia`, `dias_semana`, `hora`, `agenda_texto` e `deducoes`.
+  `frequencia`, `dias_semana`, `hora`, `data` (AAAA-MM-DD, só na execução única; senão None), `agenda_texto` e `deducoes`.
 - `criar(id_usuario, agente_id, dados)` cria a automação com as mesmas regras de `POST /automacoes` e devolve `id` e
-  `agenda_texto`. `dados` traz `nome`, `instrucao`, `frequencia`, `dias_semana` e `hora`.
+  `agenda_texto`. `dados` traz `nome`, `instrucao`, `frequencia`, `dias_semana`, `hora` e `data`.
 
 Quem recusa levanta `AutomacaoRecusada`, com uma mensagem fixa que a pessoa e o agente podem ler.
 """

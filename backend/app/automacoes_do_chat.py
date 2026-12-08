@@ -38,12 +38,15 @@ def desligar() -> None:
 def interpretar_para_ferramenta(
     id_usuario: str, agente_id: str | None, pedido: str, quando: str, nome: str | None
 ) -> dict:
-    """Confere o pedido e entende a agenda: `nome`, `agente_nome`, `frequencia`, `dias_semana`, `hora`, `agenda_texto` e
-    `deducoes`. Não grava nada. Levanta `AutomacaoRecusada` com a mensagem que a pessoa lê."""
+    """Confere o pedido e entende a agenda: `nome`, `agente_nome`, `frequencia`, `dias_semana`, `hora`, `data` (só na
+    execução única), `agenda_texto` e `deducoes`. Não grava nada. Levanta `AutomacaoRecusada` com a mensagem que a
+    pessoa lê."""
     instrucao = automacoes.validar_instrucao(pedido)
     texto_do_quando = automacoes.validar_quando(quando)
     nome = automacoes.validar_nome(nome or interpretar_automacao.nome_da(instrucao)[: automacoes.LIMITE_DO_NOME])
-    frequencia, dias, hora, deducoes = interpretar_automacao.interpretar_agenda(texto_do_quando)
+    frequencia, dias, hora, data, deducoes = interpretar_automacao.interpretar_agenda(texto_do_quando)
+    if data is not None:  # AutomacaoInvalida já é uma AutomacaoRecusada, com a mensagem que a pessoa lê
+        automacoes.exigir_horario_adiante(frequencia, agenda.instante_da_data(data, hora))
     with SessaoLocal() as sessao:
         acesso = _acesso_da_pessoa(sessao, id_usuario)
         with _conferindo_o_agente(agente_id):
@@ -55,7 +58,8 @@ def interpretar_para_ferramenta(
             "frequencia": frequencia,
             "dias_semana": dias,
             "hora": hora,
-            "agenda_texto": agenda.texto_da_agenda(frequencia, dias, hora),
+            "data": data.isoformat() if data else None,
+            "agenda_texto": agenda.texto_da_agenda(frequencia, dias, hora, data, agenda.hoje_em_brasilia()),
             "deducoes": deducoes,
         }
 
@@ -69,10 +73,7 @@ def criar_para_ferramenta(id_usuario: str, agente_id: str | None, dados: dict) -
             automacao = automacoes.criar_automacao(
                 sessao, acesso, agente_id=agente_id, criada_por=automacoes.CRIADA_PELO_CHAT, **dados
             )
-        return {
-            "id": automacao.id,
-            "agenda_texto": agenda.texto_da_agenda(automacao.frequencia, automacao.dias_semana, automacao.hora),
-        }
+        return {"id": automacao.id, "agenda_texto": automacoes.texto_da_agenda_de(automacao)}
 
 
 def _acesso_da_pessoa(sessao: Session, id_usuario: str) -> Acesso:

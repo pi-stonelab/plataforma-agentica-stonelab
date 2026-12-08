@@ -18,7 +18,7 @@ Ficou fora, por decisão do Pedro: aviso pelos conectores (Telegram, Slack e e-m
 
 ## Agenda e agendador
 
-A frequência é `diaria`, `dias_uteis` ou `semanal` (com os dias, de 0 = segunda a 6 = domingo). A hora é `HH:MM` no horário de Brasília (fuso fixo, -03:00). A próxima execução é guardada em UTC. As contas ficam em `app/agenda.py`, que só tem funções puras.
+A frequência é `diaria`, `dias_uteis`, `semanal` (com os dias, de 0 = segunda a 6 = domingo) ou `uma_vez` (com o dia em `data_unica`). A hora é `HH:MM` no horário de Brasília (fuso fixo, -03:00). A próxima execução é guardada em UTC. As contas ficam em `app/agenda.py`, que só tem funções puras.
 
 O `Agendador` (`app/agendador.py`) roda dentro do processo da API. A cada ciclo (30 s por padrão, `AUTOMACOES_INTERVALO_SEGUNDOS`) ele busca as automações ativas que venceram e reserva cada uma com uma atualização condicional da `proxima_execucao`. Se outra instância já reservou, nenhuma linha muda e a automação é pulada. A nova data parte de agora, então rodada perdida (API fora do ar) não é recuperada. A linha da execução nasce com `situacao = "rodando"` antes de a rodada começar, e a rodada vai para um pool de 2 threads. O semáforo do `LLMClient` continua limitando as chamadas ao modelo.
 
@@ -47,6 +47,16 @@ A prévia montada por uma automação não expira (`expira_em` sai `null` e a te
 
 A prévia é descartada quando a automação é apagada ou quando o dono perde o acesso. O cartão passa a "cancelada" e o conteúdo é apagado.
 
+## Execução única (`uma_vez`)
+
+Uma automação que roda uma vez, no dia (`data_unica`, em Brasília) e na hora marcados, e se encerra. A criação e a ativação exigem o horário pelo menos 5 minutos à frente (`agenda.ANTECEDENCIA_MINIMA`); pausada, a automação pode guardar um horário vencido.
+
+- O agendador reserva a execução única e já a encerra na mesma atualização condicional: `ativa = false`, `motivo_pausa = "concluida"`. Assim uma segunda instância ou um segundo ciclo nunca a roda duas vezes, e ela não conta como falha nem pausa.
+- Se a API estava fora do ar no horário, ela ainda roda até 24 horas depois (`ATRASO_QUE_AINDA_RODA`). Passando disso, a reserva a encerra como `"perdida"`, grava `AUTOMACAO_PAUSADA_PERDIDA` e não abre execução. Não há aviso novo: a pessoa vê o selo "Concluída" ou "Não rodou" e o histórico.
+- "Rodar agora" em uma automação única é um teste: não a conclui.
+- Para rodar de novo, a pessoa edita a data (a tela mostra "Agendar de novo"); reativar sem uma data à frente é recusado com a mensagem do horário.
+- A frase da pessoa e o campo `quando` da ferramenta viram execução única quando trazem uma data ou um prazo ("amanhã às 9h", "daqui a 2 horas", "dia 15/12 às 8h", "próxima segunda às 10h") e nenhum pedido de repetição. Numa frase solta, "hoje", "amanhã" e "dia 15" só contam com horário, porque também podem ser o assunto do pedido ("chamados de hoje"); no campo `quando`, que só fala de tempo, basta a palavra. Sem horário, 09:00 com dedução. "Daqui a N horas ou minutos" vira o minuto seguinte à soma, pela hora de Brasília.
+
 ## Criar pelo chat
 
 A pessoa pode pedir a automação conversando: a ferramenta `criar_automacao` (área `plataforma`) existe em todo agente que a pessoa usa, sem constar na lista salva dele (`FERRAMENTAS_DA_PLATAFORMA_NO_CHAT` em `app/orquestrador.py`). Ela é escrita em duas fases: o agente monta a prévia (Nome, Agente, Quando, O que faz e, se deduziu a agenda, Deduzi) e só a confirmação cria a automação. O agente da automação é o da conversa.
@@ -71,9 +81,9 @@ A automação não calcula custo, projeção mensal nem retorno em horas: o camp
 
 ## Auditoria e tabelas
 
-O ciclo de vida vai para a tabela `auditoria`, só com ids: `AUTOMACAO_CRIADA`, `AUTOMACAO_EDITADA`, `AUTOMACAO_ATIVADA`, `AUTOMACAO_PAUSADA_MANUAL`, `AUTOMACAO_PAUSADA_FALHAS_SEGUIDAS`, `AUTOMACAO_PAUSADA_SEM_ACESSO`, `AUTOMACAO_APAGADA` e `AUTOMACAO_EXECUTADA` (com o `execucao_id`).
+O ciclo de vida vai para a tabela `auditoria`, só com ids: `AUTOMACAO_CRIADA`, `AUTOMACAO_EDITADA`, `AUTOMACAO_ATIVADA`, `AUTOMACAO_PAUSADA_MANUAL`, `AUTOMACAO_PAUSADA_FALHAS_SEGUIDAS`, `AUTOMACAO_PAUSADA_SEM_ACESSO`, `AUTOMACAO_PAUSADA_PERDIDA` (execução única que passou do prazo), `AUTOMACAO_APAGADA` e `AUTOMACAO_EXECUTADA` (com o `execucao_id`).
 
-Tabelas novas, criadas pelo `create_all`: `automacoes` (com `criada_por`), `automacao_execucoes` e `confirmacoes_pendentes`. As colunas `origem` e `automacao_id` de `conversas` e a coluna `automacao_id` de `mensagens` são novas numa tabela existente. Sem Alembic, quem já tem banco apaga o banco e roda o seed de novo.
+Tabelas novas, criadas pelo `create_all`: `automacoes` (com `criada_por` e `data_unica`), `automacao_execucoes` e `confirmacoes_pendentes`. As colunas `origem` e `automacao_id` de `conversas` e a coluna `automacao_id` de `mensagens` são novas numa tabela existente. Sem Alembic, quem já tem banco apaga o banco e roda o seed de novo.
 
 ## Pontos de atenção
 

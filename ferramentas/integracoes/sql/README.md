@@ -6,6 +6,7 @@ O core, o cadastro, a cobrança e as disputas da Stone simulada: vendas, agenda 
 
 - `financeiro/consultar_transacoes_cliente` (leitura)
 - `financeiro/consultar_liquidacoes_cliente` (leitura)
+- `financeiro/listar_liquidacoes_com_falha` (leitura)
 - `financeiro/consultar_agenda_recebiveis` (leitura)
 - `financeiro/consultar_saldo_agenda` (leitura)
 - `financeiro/conferir_liquidacoes` (leitura)

@@ -21,9 +21,12 @@ usuário]
 ## Para quem mantém
 
 - Integrações da área: `crm`.
-- Ferramentas (14):
+- Ferramentas (17):
   - `consultar_cliente` (leitura)
   - `buscar_clientes` (leitura)
+  - `listar_clientes` (leitura; os lojistas do escopo, por página e com filtros)
+  - `resumir_carteira` (cálculo; contagens da carteira, sem nome de lojista)
+  - `listar_chamados_abertos` (leitura; os chamados abertos de toda a carteira, pelo prazo)
   - `listar_chamados_cliente` (leitura)
   - `consultar_chamado` (leitura; era `consultar_ticket`)
   - `consultar_historico_contato` (leitura)

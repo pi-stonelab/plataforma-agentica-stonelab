@@ -197,7 +197,7 @@ def test_agente_que_a_pessoa_nao_ve_responde_404_e_o_que_ve_sem_poder_executar_r
         ({"nome": "n" * 81}, automacoes.MENSAGEM_NOME_LONGO),
         ({"instrucao": ""}, automacoes.MENSAGEM_INSTRUCAO_VAZIA),
         ({"instrucao": "i" * 1001}, automacoes.MENSAGEM_INSTRUCAO_LONGA),
-        ({"frequencia": "mensal"}, "Escolha a frequência: todo dia, dias úteis ou semanal."),
+        ({"frequencia": "mensal"}, "Escolha a frequência: todo dia, dias úteis, semanal ou uma vez."),
         ({"hora": "9h"}, "Informe a hora como HH:MM, por exemplo 09:00."),
         ({"dias_semana": []}, "Escolha ao menos um dia da semana (de segunda a domingo)."),
     ],

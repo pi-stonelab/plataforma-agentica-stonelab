@@ -32,7 +32,7 @@ MOTIVO_PLANEJADA = "Ainda não disponível."
 LIMITE_DO_INDICE = 5800
 SECAO_FERRAMENTAS = "Ferramentas liberadas para você"
 FRASE_MAXIMA = 160  # frase inteira da ficha, quando o índice é pequeno (poucas ferramentas no agente)
-FRASE_MINIMA = 30  # abaixo disso a frase cortada não ajuda: o índice lista só `area/nome` e a área mostra as frases
+FRASE_MINIMA = 25  # abaixo disso a frase cortada não ajuda: o índice lista só `area/nome` e a área mostra as frases
 # Integrações com relógio próprio (`agora_real`): em modo real, "hoje" é o dia de verdade (Brasília).
 INTEGRACOES_COM_RELOGIO = ("apis_publicas", "email_leitura", "google_workspace", "microsoft_365")
 # Automação não cria automação: a pessoa é quem decide, na conversa, o que passa a rodar sozinho.
