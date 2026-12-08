@@ -17,6 +17,7 @@ from ferramentas import (
     confirmacoes,
     dados_sinteticos,
     governanca,
+    limite_de_envios,
     mascara,
 )
 from ferramentas.comunicacao.enviar_email.func import EnviarEmail
@@ -408,3 +409,49 @@ def test_agente_que_tenta_de_novo_depois_de_registro_fora_do_ar_deixa_uma_previa
     )
     assert segunda.tipo == "final"
     assert len(confirmacoes.pendentes(ana)) == 1 and enviadas() == []
+
+
+# --- teto de envios por pessoa (K29) ---------------------------------------------------------------------------
+
+
+def enviar_e_confirmar(usuario):
+    previa = preparar(usuario)
+    assert previa["status"] == "ok", previa
+    return confirmacoes.confirmar(previa["dados"]["confirmacao_id"], usuario)
+
+
+def test_depois_do_teto_a_previa_nem_e_montada_e_nada_sai(ana):
+    for _ in range(limite_de_envios.POR_JANELA):
+        assert enviar_e_confirmar(ana)["status"] == "ok"
+    barrada = preparar(ana)
+    assert barrada["status"] == "erro" and barrada["tipo_erro"] == "parametro_invalido"
+    assert barrada["mensagem"] == limite_de_envios.MENSAGEM_NA_JANELA
+    assert len(enviadas()) == limite_de_envios.POR_JANELA and confirmacoes.pendentes(ana) == []
+
+
+def test_o_teto_e_de_cada_pessoa(engine, ana):
+    outra = pessoa(engine, "supervisor_atendimento")
+    para_colega = {"id_funcionario": "F0002", "assunto": "Plantão", "corpo": "Troca de turno confirmada."}
+    for _ in range(limite_de_envios.POR_JANELA):
+        enviar_e_confirmar(ana)
+    assert preparar(ana)["status"] == "erro"
+    assert preparar(outra, para_colega)["status"] == "ok"
+
+
+def test_teto_atingido_entre_a_previa_e_a_confirmacao_recusa_e_a_previa_continua(ana, monkeypatch):
+    monkeypatch.setattr(limite_de_envios, "POR_JANELA", 1)
+    primeira, segunda = preparar(ana), preparar(ana)  # as duas montadas antes de qualquer envio
+    assert confirmacoes.confirmar(primeira["dados"]["confirmacao_id"], ana)["status"] == "ok"
+    recusa = confirmacoes.confirmar(segunda["dados"]["confirmacao_id"], ana)
+    assert recusa["status"] == "erro" and limite_de_envios.MENSAGEM_NA_JANELA in recusa["mensagem"]
+    assert len(enviadas()) == 1 and len(confirmacoes.pendentes(ana)) == 1  # a segunda segue esperando
+
+
+def test_envio_que_falha_antes_de_sair_nao_gasta_o_teto(ana, monkeypatch):
+    previa = preparar(ana)
+    with mock.patch.object(
+        EnviarEmail, "efetivar", side_effect=ConnectionError("sem rede"), autospec=True
+    ):
+        assert confirmacoes.confirmar(previa["dados"]["confirmacao_id"], ana)["status"] == "erro"
+    for _ in range(limite_de_envios.POR_JANELA):
+        assert enviar_e_confirmar(ana)["status"] == "ok"

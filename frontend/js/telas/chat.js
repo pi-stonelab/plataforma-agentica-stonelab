@@ -13,7 +13,7 @@ const SUGESTOES = {
   consultar_transacoes_cliente: "Mostre as transações do CLI-0002",
   calcular_multa_atraso: "Calcule a multa de uma fatura de R$ 1.250,00 com 15 dias de atraso",
   consultar_endereco_cep: "Qual o endereço do CEP 01310-100?",
-  enviar_email: "Envie o resumo da semana por e-mail para time-financeiro@stonelab.test",
+  enviar_email: "Envie o resumo da semana por e-mail para contador@escritorio.example",
   resumir_receita_periodo: "Qual foi a receita da última semana?",
   listar_tickets_cliente: "Liste os chamados abertos do CLI-0003",
 };
@@ -247,28 +247,55 @@ function bolhaAgente(m, conversa, usuario, aoConfirmar) {
 function cartaoConfirmacao(c, conversa, aoConfirmar) {
   const situacao = h("div", { class: "linha" });
   const erro = h("div", { class: "erro-caixa", hidden: true });
+  // Endereço digitado: a pessoa marca que conferiu. Se o texto leva dado sensível, digita o endereço no lugar da caixa.
+  const destinatarioExterno = c.destinatario_externo === true;
+  const exigeEndereco = c.exige_endereco_digitado === true;
+  const exigeConferencia = destinatarioExterno && !exigeEndereco;
+  const conferi = h("input", { type: "checkbox", id: `conferi-${c.id}`, onchange: () => atualizarBotoes() });
+  const conferencia = exigeConferencia
+    ? h("label", { class: "conferencia-destinatario", for: `conferi-${c.id}` }, conferi, "Conferi o destinatário")
+    : null;
+  const endereco = h("input", {
+    class: "entrada", type: "text", id: `endereco-${c.id}`, autocomplete: "off", spellcheck: "false", maxlength: "254",
+    placeholder: "Digite o endereço do destinatário", oninput: () => atualizarBotoes(),
+  });
+  const digitarEndereco = exigeEndereco
+    ? h("label", { class: "digitar-endereco", for: `endereco-${c.id}` }, "Para confirmar, digite o endereço do destinatário", endereco)
+    : null;
+  const botaoConfirmar = h("button", { class: "botao primario pequeno", type: "button", onclick: () => decidir(true) }, icone("check"), "Confirmar e executar");
+  const botaoCancelar = h("button", { class: "botao pequeno", type: "button", onclick: () => decidir(false) }, "Cancelar");
+  let enviando = false;
+
+  function atualizarBotoes() {
+    botaoConfirmar.disabled = enviando || (exigeConferencia && !conferi.checked) || (exigeEndereco && !endereco.value.trim());
+    botaoCancelar.disabled = enviando;
+  }
 
   async function decidir(aprovar) {
-    for (const b of situacao.querySelectorAll("button")) b.disabled = true;
+    enviando = true;
+    atualizarBotoes();
     erro.hidden = true;
     try {
-      const r = await api.confirmarAcao(conversa.id, c.id, aprovar);
+      const r = await api.confirmarAcao(conversa.id, c.id, aprovar, aprovar && conferi.checked, aprovar && exigeEndereco ? endereco.value : null);
       c.situacao = aprovar ? "aprovada" : "cancelada";
       desenhar();
       aoConfirmar(r);
     } catch (e) {
       erro.textContent = e.message;
       erro.hidden = false;
-      for (const b of situacao.querySelectorAll("button")) b.disabled = false;
+    } finally {
+      enviando = false;
+      atualizarBotoes();
     }
   }
 
   function desenhar() {
-    if (c.situacao === "pendente") {
-      situacao.replaceChildren(
-        h("button", { class: "botao primario pequeno", type: "button", onclick: () => decidir(true) }, icone("check"), "Confirmar e executar"),
-        h("button", { class: "botao pequeno", type: "button", onclick: () => decidir(false) }, "Cancelar"),
-      );
+    const pendente = c.situacao === "pendente";
+    if (conferencia) conferencia.hidden = !pendente;
+    if (digitarEndereco) digitarEndereco.hidden = !pendente;
+    if (pendente) {
+      situacao.replaceChildren(botaoConfirmar, botaoCancelar);
+      atualizarBotoes();
     } else {
       situacao.replaceChildren(
         h("span", { class: `selo ${c.situacao === "aprovada" ? "ok" : ""}` }, c.situacao === "aprovada" ? "Confirmado por você" : "Cancelado"),
@@ -279,8 +306,11 @@ function cartaoConfirmacao(c, conversa, aoConfirmar) {
 
   return h("div", { class: "cartao-confirmacao" },
     h("strong", {}, c.titulo || c.ferramenta),
+    c.aviso ? h("div", { class: `aviso-confirmacao ${destinatarioExterno ? "destaque" : ""}`, role: "note" }, icone("alerta"), c.aviso) : null,
     h("dl", {}, (c.campos || []).flatMap((campo) => [h("dt", {}, campo.rotulo), h("dd", {}, campo.valor)])),
     erro,
+    conferencia,
+    digitarEndereco,
     situacao,
   );
 }

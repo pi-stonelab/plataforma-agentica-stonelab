@@ -12,7 +12,7 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(RAIZ))
 
-from ferramentas import catalogo  # noqa: E402
+from ferramentas import catalogo
 
 
 def descricao(area, nome):

@@ -30,15 +30,18 @@ Em `dados`: `confirmacao_id`, `situacao` (`aguardando_confirmacao`), `expira_em`
 mascarados). Depois que o funcionário confirma, a tela mostra a `chave_jira` criada.
 
 Erros possíveis: `parametro_invalido` (texto vazio ou longo demais, resumo com mais de uma linha, projeto ou tipo
-fora da lista; a mensagem lista os liberados) e `integracao_indisponivel` (Jira desligado, fora do ar ou prévias
-demais esperando confirmação).
+fora da lista; a mensagem lista os liberados) e `integracao_indisponivel` (Jira desligado, o funcionário sem a conta
+Jira conectada em Conectores ou sem a permissão de escrita, fora do ar ou prévias demais esperando confirmação).
+Sem a conta conectada nem a prévia sai: repasse a orientação de conectar e não tente de novo.
 
 ## Para quem mantém
 
 - Área: `chamados_internos`. Acesso: escrita em duas fases (`ferramentas/confirmacoes.py`), listada em
   `governanca.ESCRITA_COM_CONFIRMACAO`. Categoria `chamado_interno` (todo cargo com área).
-- Fase 2: `efetivar` abre o chamado pela conta de serviço (`POST /rest/api/3/issue`, descrição em ADF). Recusa do
-  Jira (4xx) = nada criado; sem resposta depois de enviar = "pode ter saído" (conferir no Jira antes de repetir).
+- Fase 2: `efetivar` abre o chamado com a conta Jira de quem confirmou (OAuth 3LO, escopo `write:jira-work`, ligado em
+  Conectores com a escrita permitida; `POST /rest/api/3/issue`, descrição em ADF), então o chamado fica no nome dele.
+  Recusa do Jira (4xx) = nada criado; sem resposta depois de enviar = "pode ter saído" (conferir no Jira antes de
+  repetir). `montar` exige a conta ligada (`mensagens_internas.exigir_conta`).
 - Projeto e tipo só da lista do `.env`, conferidos de novo na hora de abrir.
 - LGPD: resumo e descrição passam pela máscara de texto livre antes da prévia, e é esse texto que sai.
 - Situação: ativa. Modo simulado: chamado em memória, com o aviso em `fonte`.

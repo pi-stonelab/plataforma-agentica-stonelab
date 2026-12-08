@@ -23,7 +23,6 @@ class ConectorEmail(Conector):
         "EMAIL_SMTP_USUARIO",
         "EMAIL_SMTP_SENHA",
         "EMAIL_REMETENTE",
-        "EMAIL_DESTINO_TESTE",
     )
 
     mensagem_desligada = "O envio de e-mail não está ligado nesta plataforma."

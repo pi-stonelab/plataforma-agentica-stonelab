@@ -7,7 +7,7 @@ Não é preciso abrir nenhum arquivo `.js` do front: cada rota, campo, código d
 - **Seção 2**: convenções que valem para todas (login, erros, datas, dinheiro).
 - **Seção 3**: como ligar o front ao back-end e testar.
 - **Seção 4**: os objetos que se repetem (Agente, Mensagem, Passo...), definidos uma vez só.
-- **Seções 5 e 6**: cada rota em detalhe (Sprint 2, depois Sprint 3).
+- **Seções 5 e 6**: cada rota em detalhe (Sprint 2, depois Sprint 3; a 6.6 é a tela Conectores).
 - **Seção 7**: dados de seed para a demo bater com o roteiro.
 - **Seção 8**: o que ainda precisa ser combinado com as outras frentes.
 
@@ -43,6 +43,14 @@ Não é preciso abrir nenhum arquivo `.js` do front: cada rota, campo, código d
 | 21 | `GET /monitoramento/agentes?dias=` | 3 | todos menos `GestorDeAcessos` | Monitoramento |
 | 22 | `GET /monitoramento/alertas` | 3 | todos menos `GestorDeAcessos` | Monitoramento, Painel |
 | 23 | `GET /auditoria` | 3 | só `Auditor` | (nenhuma ainda) |
+| 24 | `GET /conectores` | 4 | todos menos `GestorDeAcessos` | Conectores |
+| 25 | `GET /conectores/{nome}/autorizar?escrita=&leitura_de_emails=&acessos=` | 4 | `Colaborador` e `Supervisor` | Conectores |
+| 26 | `GET /conectores/retorno/{provedor}` | 4 | sem token (quem chama é o navegador, vindo do serviço) | (volta do login no serviço) |
+| 27 | `DELETE /conectores/{nome}` | 4 | `Colaborador` e `Supervisor` | Conectores |
+| 28 | `POST /conectores/smtp` | 4 | `Colaborador` e `Supervisor` | Conectores |
+| 29 | `PUT /conectores/preferencias` | 4 | `Colaborador` e `Supervisor` | Conectores |
+| 30 | `POST /conectores/telegram/vincular` | 4 | `Colaborador` e `Supervisor` | Conectores |
+| 31 | `POST /conectores/telegram/conferir` | 4 | `Colaborador` e `Supervisor` | Conectores |
 
 **Com as rotas 1 a 9, Login, Painel e Chat funcionam com o back-end real (demo da Sprint 2).**
 As telas de Criação guiada e Monitoramento mostram uma mensagem de erro enquanto as rotas delas não existirem.
@@ -307,14 +315,21 @@ Todos inteiros, menos `custo` (reais, simulado). São os mesmos números gravado
   "ferramenta": "enviar_email",
   "titulo": "Enviar e-mail",
   "campos": [
-    { "rotulo": "Para", "valor": "time-financeiro@stonelab.test" },
+    { "rotulo": "Para (endereço digitado)", "valor": "contador@escritorio.example" },
+    { "rotulo": "Enviado por", "valor": "Conta da plataforma (plataforma@stonelab.test)" },
     { "rotulo": "Assunto", "valor": "Resumo semanal de receita" },
     { "rotulo": "Mensagem", "valor": "Olá, time..." }
   ],
-  "situacao": "pendente"
+  "situacao": "pendente",
+  "destinatario_externo": true,
+  "exige_endereco_digitado": false,
+  "aviso": "O destinatário é um endereço digitado, que não está no cadastro de clientes nem de funcionários. Confira o endereço antes de confirmar..."
 }
 ```
 - `campos` é só para mostrar. **Os argumentos reais ficam guardados no back-end**, ligados ao `id`: o front nunca os reenvia.
+- `destinatario_externo` (`bool`, padrão `false`): `true` quando o e-mail vai para um endereço digitado. O cartão mostra o `aviso` em destaque e só habilita "Confirmar e executar" depois de a pessoa marcar "Conferi o destinatário".
+- `exige_endereco_digitado` (`bool`, padrão `false`): `true` quando o texto leva dado sensível (ou o assistente leu conteúdo de terceiros há pouco). No lugar da caixa, o cartão mostra um campo "Digite o endereço do destinatário" e só habilita "Confirmar e executar" com o campo preenchido; quem confere o endereço é o back-end. Sempre vem junto de `destinatario_externo: true`.
+- `aviso` (texto ou `null`): orientação para mostrar acima dos campos. Em `enviar_email`, o campo "Enviado por" diz de qual conta o e-mail sai (a escolha da pessoa em Conectores).
 - `situacao`: `"pendente"` \| `"aprovada"` \| `"cancelada"`. Depois da decisão, o back-end atualiza a mensagem original, para o histórico (`GET /conversas/{id}`) mostrar "Confirmado por você" ou "Cancelado" no lugar dos botões.
 
 ### 4.10 `Ferramenta` (itens de `GET /ferramentas` e de `Ficha.ferramentas`)
@@ -458,15 +473,17 @@ O último passo da trajetória é `acao: "CONFIRMAR"`.
 
 #### `POST /conversas/{id}/confirmacoes/{confirmacao_id}`
 ```json
-{ "aprovar": true }
+{ "aprovar": true, "destinatario_conferido": true }
 ```
+- `destinatario_conferido` (`bool`, padrão `false`) é obrigatório quando a `Confirmacao` tem `destinatario_externo: true` e `aprovar` é `true`. Sem ele a resposta é `422` e a prévia continua valendo.
+- `endereco_digitado` (`string`, até 254 caracteres, opcional): quando a `Confirmacao` tem `exige_endereco_digitado: true`, ele **substitui** `destinatario_conferido`: precisa ser o endereço do destinatário (não diferencia maiúscula nem espaço nas pontas). Se não confere, `422` e a prévia continua valendo. Exemplo: `{ "aprovar": true, "endereco_digitado": "contador@escritorio.example" }`.
 - `true`: executa a ferramenta pelo `catalogo.executar` (que **confere a permissão de novo**) com os argumentos guardados. `false`: não executa nada.
 - Muda a `situacao` da confirmação para `"aprovada"` ou `"cancelada"` na mensagem original.
 - Saída `200`: uma `RespostaAgente` (4.6) **nova**, com o resultado (`"E-mail enviado para ..."` ou `"Envio cancelado. Nada foi enviado."`) e `confirmacao: null`. O front a acrescenta ao fim da conversa.
-- Erros: `404` (`"Confirmação não encontrada."`), `409` (`"Esta ação já foi confirmada ou cancelada."`), `403` se perdeu acesso ao agente.
+- Erros: `404` (`"Confirmação não encontrada."`), `409` (`"Esta ação já foi confirmada ou cancelada."`), `403` se perdeu acesso ao agente, `422` se faltou `destinatario_conferido` num e-mail para endereço digitado, ou se o `endereco_digitado` não confere. Um e-mail pode ser barrado também pelo teto de envios (5 em 10 minutos, 20 por dia por pessoa): a resposta traz `Nada foi enviado.` e a prévia continua na fila.
 
 ### 6.3 `GET /ferramentas`
-Saída `200`: `Ferramenta[]` (4.10) com o **catálogo inteiro** (as 41, inclusive planejadas e inativas), cada uma marcada para a pessoa logada.
+Saída `200`: `Ferramenta[]` (4.10) com o **catálogo inteiro** (hoje 59, inclusive planejadas e inativas; o mock do front ainda tem a cópia antiga, de 41), cada uma marcada para a pessoa logada.
 Erro `403` para `GestorDeAcessos` (`"Seu perfil não usa ferramentas."`).
 Usado no seletor "Adicionar ferramentas" da criação guiada.
 
@@ -676,6 +693,91 @@ Sem `?dias`. Lista de alertas ativos, os mais graves e recentes primeiro. **Falh
 - Quem vê: `Colaborador` → alertas dos agentes **que criou** + os da própria conta; `Supervisor` → agentes da área; `AdminGlobal` → todos.
 - O Painel também chama esta rota (para o contador de alertas), mas funciona sem ela.
 
+### 6.6 Conectores (as contas de cada pessoa)
+A tela **Conectores** (`#/conectores`) mostra as contas externas que cada pessoa liga (cada uma com o próprio token, cifrado no
+servidor), o estado das integrações da plataforma e os sistemas da Stone simulados. **Token, senha e chat nunca saem do
+back-end:** as respostas só trazem o nome da conta (e-mail ou rótulo), a data e o que a conta permite.
+
+Regras de perfil: `GestorDeAcessos` recebe `403` em tudo. `AdminGlobal` e `Auditor` veem só `plataforma` e `internos` (e as demais rotas
+respondem `403`). `Colaborador` e `Supervisor` ligam as próprias contas. Sem a chave de cifra no servidor (`armazenamento_ativo: false`),
+as rotas de ligar respondem `503` e os cartões vêm sem ações.
+
+#### `GET /conectores`
+```json
+{
+  "armazenamento_ativo": true,
+  "suas_contas": [
+    {
+      "nome": "google_agenda",
+      "rotulo": "Google Agenda",
+      "descricao": "Lê a sua agenda e, se você permitir, cria eventos.",
+      "estado": "conectado",
+      "conta": "carla@stonelab.test",
+      "desde": "2026-12-02T14:05:00+00:00",
+      "acesso": { "leitura": true, "escrita": false },
+      "saude": "ok",
+      "acoes": ["permitir_escrita", "desconectar"],
+      "ferramentas": [{ "nome": "listar_eventos_agenda", "descricao": "...", "liberada": true }],
+      "ferramentas_liberadas": 1
+    }
+  ],
+  "plataforma": [
+    { "nome": "apis_publicas", "rotulo": "APIs públicas (CEP e câmbio)", "estado": "conectado", "modo": "real", "saude": "sem_chamadas",
+      "servicos": [{ "nome": "viacep", "saude": "sem_chamadas" }], "ferramentas": [], "ferramentas_liberadas": 0 }
+  ],
+  "internos": [ { "nome": "crm", "rotulo": "CRM de atendimento", "estado": "conectado", "modo": "simulado", "saude": "ok", "servicos": [], "ferramentas": [], "ferramentas_liberadas": 0 } ],
+  "envio_de_email": {
+    "preferencia": "plataforma",
+    "opcoes": [ { "valor": "plataforma", "rotulo": "Conta da plataforma", "pronta": true }, { "valor": "gmail", "rotulo": "Gmail", "pronta": false } ]
+  }
+}
+```
+- `provedores_smtp` (só para quem liga contas): `[{ "id": "gmail", "nome": "Gmail", "dominios": ["gmail.com", "googlemail.com"], "aviso": null }]`. A tela reconhece o domínio do e-mail por ela e mostra o passo a passo da senha de app do `id`; `aviso` preenchido (Outlook e Hotmail) é o que dizer à pessoa em vez de pedir a senha. Nunca traz servidor nem porta.
+- `suas_contas` vem na ordem fixa `gmail`, `google_agenda`, `google_drive`, `outlook`, `microsoft_calendario`, `onedrive`, `slack`, `jira`, `smtp_proprio`, `telegram` (um cartão por serviço, não por provedor). Vazia para `AdminGlobal` e `Auditor`, que também não recebem `envio_de_email`.
+- `estado`: `"conectado"` \| `"disponivel"` (dá para conectar) \| `"nao_configurado"` (a plataforma ainda não liberou o serviço: mostrar "Ainda não configurado pela plataforma", sem botão).
+- `acoes` (o que a tela pode oferecer agora): `conectar`, `conectar_com_escrita`, `conectar_com_leitura_de_emails` (só o Gmail), `permitir_escrita`, `permitir_leitura_de_emails` (só o Gmail), `conectar_com_acessos` e `permitir_acessos` (só o Slack, ver `acessos_opcionais`), `desconectar`, `configurar` (SMTP), `vincular` (Telegram). Quando vem alguma das ações `conectar_com_...` junto de `conectar`, a tela abre um quadro com uma caixa desmarcada para cada uma ("Também permitir criar e editar", "Também permitir ler meus e-mails") antes de chamar `GET /conectores/{nome}/autorizar?escrita=true|false&leitura_de_emails=true|false`. Vazia quando não há o que fazer (serviço em modo de demonstração, sem armazenamento).
+- `acesso`: o que a conta permite. Cartões só de envio (Outlook, Slack, SMTP, Telegram) têm apenas `escrita`. O Gmail também tem `leitura: true` quando a pessoa permitiu ler a caixa de entrada; sem isso, a ferramenta `buscar_emails_gmail` não aparece como liberada.
+- `acessos_opcionais` (só nos cartões que têm, hoje o Slack): `[{ "chave": "ler_e_reagir", "rotulo": "Também permitir ler e reagir às mensagens dos canais liberados", "dica": "...", "permitido": false }]`, na ordem `ler_e_reagir`, `criar_canais`. `rotulo` é o texto da caixa; `permitido` diz se a pessoa já deu esse acesso. `conectar_com_acessos` (junto de `conectar`) abre o quadro com uma caixa por acesso; `permitir_acessos` aparece no cartão conectado que ainda não tem todos e abre o mesmo quadro com os já permitidos marcados e travados. Quem tem `ler_e_reagir` passa a ter `acesso.leitura: true`. `ferramentas[].liberada` fica `false` nas ferramentas de um acesso que a pessoa não deu.
+- `saude` de integração: `ok`, `sem_chamadas`, `pausada`, `indisponivel`, `configuracao_invalida` ou `desligada`. `null` no SMTP próprio, que é da pessoa.
+- `ferramentas[].liberada`: a ferramenta passa na governança **e** a conta da pessoa permite (as de escrita pedem o acesso de escrita). Em cartão não conectado nenhuma está liberada.
+- `plataforma` traz as integrações que ninguém liga (e-mail da plataforma, leitura de e-mail, APIs públicas); `internos`, os sistemas simulados da Stone. As duas listas são só para leitura.
+
+#### `GET /conectores/{nome}/autorizar?escrita=true|false&leitura_de_emails=true|false&acessos=chave1,chave2`
+Saída `200`: `{ "url": "https://..." }`, o endereço da tela de consentimento do serviço. O front faz `location.assign(url)`.
+`escrita=true` soma os acessos de escrita do cartão e `leitura_de_emails=true`, o de ler a caixa de entrada (só o Gmail); os dois valem `false` por padrão. `acessos` é a lista, separada por vírgula, das `chave` de `acessos_opcionais` que a pessoa marcou (só letras minúsculas e `_`, até 120 caracteres; vazio por padrão). Reconectar para somar um acesso mantém os que a pessoa já tinha. Erros: `404` (conta que não existe ou que não usa OAuth), `403` (perfil), `422` (o cartão não tem esse acesso, por exemplo `leitura_de_emails=true` ou uma chave desconhecida em `acessos` no Slack),
+`503` (sem chave de cifra, ou serviço ainda não liberado pela plataforma), `409` (serviço em modo de demonstração, ou já conectado com esse acesso).
+
+#### `GET /conectores/retorno/{provedor}` (sem Bearer)
+Para onde Google, Microsoft, Slack e Atlassian devolvem a pessoa (`provedor`: `google_workspace`, `microsoft_365`, `slack`, `jira`). A pessoa vem do `state`
+(aleatório, uso único, 10 minutos). A resposta é sempre um `302` para `FRONT_URL/#/conectores?conectado=<conta>` ou `?erro=<código>`;
+só o nome da conta ou o código vão na URL. Códigos: `pedido_invalido`, `recusado`, `erro_do_provedor`, `autorizacao_recusada`,
+`configuracao`, `servico_indisponivel`, `indisponivel`, `site_nao_encontrado`. O front lê a query do hash, mostra o aviso e limpa a URL.
+
+#### `DELETE /conectores/{nome}`
+Saída `200`: `{ "nome": "google_agenda", "estado": "disponivel" }`. Tira só os acessos deste cartão; sendo o último do provedor, revoga e esquece a conta toda.
+Erros: `404`, `403`, `409` (`"Esta conta não está conectada."`), `503`.
+
+#### `POST /conectores/smtp`
+```json
+{ "usuario": "<e-mail de um provedor conhecido>", "senha": "<senha de app>" }
+```
+Com o e-mail de um provedor conhecido (Gmail, Yahoo, iCloud), só `usuario` e `senha` bastam: o servidor, a porta e a segurança vêm do domínio. Para outro domínio, o corpo leva também `host`, `porta` e `seguranca` (os três juntos):
+```json
+{ "host": "smtp.empresa.example", "porta": 587, "seguranca": "starttls", "usuario": "carla@stonelab.test", "senha": "<senha de app>", "remetente": "" }
+```
+`seguranca`: `starttls` \| `ssl`. `remetente` é opcional (padrão: o `usuario`). A senha do Gmail pode vir em blocos com espaços (como o Google a mostra): o back-end tira os espaços. O back-end testa o login sem enviar nada e guarda os dados cifrados.
+Saída `200`: `{ "nome": "smtp_proprio", "estado": "conectado", "conta": "carla@stonelab.test" }`. **A senha nunca volta** e não vai a log nem a mensagem de erro.
+Erros: `422` (dados inválidos; domínio fora da lista e sem servidor informado; Outlook/Hotmail, que a Microsoft não aceita mais com senha, nem a de app, no SMTP: a mensagem manda usar o conector Outlook; servidor de rede privada; porta fora de 465/587/2525), `429` (mais de 5 tentativas em 10 minutos), `502` (o servidor não respondeu), `503`.
+
+#### `PUT /conectores/preferencias`
+Corpo `{ "envio_de_email": "plataforma" | "smtp_proprio" | "gmail" | "outlook" }`. Saída `200`: o objeto `envio_de_email` de `GET /conectores`.
+`409` se a forma ainda não está pronta (conta não conectada). O back-end nunca troca a forma em silêncio: com a forma escolhida sem conta,
+o `enviar_email` recusa e diz para a pessoa conectar a conta ou escolher outra.
+
+#### `POST /conectores/telegram/vincular` e `POST /conectores/telegram/conferir`
+`vincular` → `{ "link": "https://t.me/<bot>?start=<código>", "expira_em": "..." }` (vale 10 minutos; `409` se já vinculado).
+`conferir` → `{ "vinculado": true, "conta": "...", "aviso": null }`; sem o código no bot ainda, `vinculado: false` e `aviso` com a orientação.
+
 ---
 
 ## 7. Dados de seed para a demo
@@ -735,6 +837,7 @@ Objetivos dos agentes, na mesma ordem:
 Observações:
 - Clientes e transações são os de `ferramentas/dados_sinteticos.py`.
 - No mock, `enviar_email` funciona (para demonstrar a confirmação). No back-end real ela continua `planejada` até a Sprint 3.
+- No mock, **Conectores** parte com a Carla (`u-carla`) já ligada ao Google Agenda (só leitura), ao Google Drive e a um SMTP próprio (`smtp.stonelab.test`); o Jira aparece como "não configurado". "Conectar" liga a conta na hora e volta para `#/conectores?conectado=<conta>`; o SMTP aceita os provedores conhecidos (Gmail, Yahoo e iCloud) sem falar com ninguém e, com servidor informado, só `.test` ou `.example`; o Telegram vincula na segunda conferência. Pedir "envie o resumo por e-mail para contador@escritorio.example" mostra a confirmação de destinatário externo.
 - No mock, o `CLI-0007` simula o core de pagamentos fora do ar (`integracao_indisponivel`), para mostrar um alerta.
 
 ---

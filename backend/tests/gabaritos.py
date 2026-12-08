@@ -62,9 +62,17 @@ SOLICITAR_AUSENTE = "solicitar_ferramenta_ausente"
 CONSULTAR_JIRA = "consultar_chamado_jira"
 ABRIR_JIRA = "abrir_chamado_jira"
 COMENTAR_JIRA = "comentar_chamado_jira"
+LISTAR_MEUS_JIRA = "listar_meus_chamados_jira"
+BUSCAR_CHAMADOS_JIRA = "buscar_chamados_jira"
+ATRIBUIR_JIRA = "atribuir_chamado_jira"
+MUDAR_SITUACAO_JIRA = "mudar_situacao_chamado_jira"
 ENVIAR_SLACK = "enviar_mensagem_slack"
+LER_SLACK = "ler_mensagens_slack"
+REAGIR_SLACK = "reagir_mensagem_slack"
+CRIAR_CANAL_SLACK = "criar_canal_slack"
 ENVIAR_TELEGRAM = "enviar_aviso_telegram"
 BUSCAR_EMAILS = "buscar_emails"
+BUSCAR_EMAILS_GMAIL = "buscar_emails_gmail"
 # Bloco C: leitura e cálculo sobre a fase 2 do mock.
 CONSULTAR_BASE_CONHECIMENTO = "consultar_base_conhecimento"
 CONSULTAR_CHAMADO = "consultar_chamado"
@@ -132,7 +140,8 @@ ESCRITAS_NO_MOCK = (
     REPROCESSAR_LIQUIDACAO, REGISTRAR_ACORDO, APROVAR_ACORDO, RETIRAR_ACORDO, REGISTRAR_DEFESA,
 )
 FERRAMENTAS_COM_CONFIRMACAO = (
-    ENVIAR_EMAIL, *FERRAMENTAS_DE_ENVIO, ABRIR_JIRA, COMENTAR_JIRA, *ESCRITAS_NO_MOCK, CRIAR_EVENTO,
+    ENVIAR_EMAIL, *FERRAMENTAS_DE_ENVIO, ABRIR_JIRA, COMENTAR_JIRA, ATRIBUIR_JIRA, MUDAR_SITUACAO_JIRA, *ESCRITAS_NO_MOCK,
+    REAGIR_SLACK, CRIAR_CANAL_SLACK, CRIAR_EVENTO,
 )  # criar_planilha e adicionar_linha_planilha já estão em NUNCA_EXECUTAM
 NAO_USAM_NOS_CENARIOS = NUNCA_EXECUTAM + FERRAMENTAS_COM_CONFIRMACAO
 # Argumentos que só o sistema pode definir (KAN-69 A-21); a lista da governança é conferida contra esta.
@@ -411,17 +420,29 @@ ESCRITORIO = (
 # Ativas, mas com a integração desligada na suíte (Jira, Slack, Telegram, e-mail, Google, Microsoft e anexos).
 DESLIGADAS_NA_SUITE = (
     CONSULTAR_JIRA,
+    LISTAR_MEUS_JIRA,
+    BUSCAR_CHAMADOS_JIRA,
     ABRIR_JIRA,
     COMENTAR_JIRA,
+    ATRIBUIR_JIRA,
+    MUDAR_SITUACAO_JIRA,
     ENVIAR_SLACK,
+    LER_SLACK,
+    REAGIR_SLACK,
+    CRIAR_CANAL_SLACK,
     ENVIAR_TELEGRAM,
     BUSCAR_EMAILS,
+    BUSCAR_EMAILS_GMAIL,
     *ESCRITORIO,
 )
 # O que cada cargo ganha quando essas integrações estão ligadas (decisão E1: Jira, Slack e Telegram para todo
 # cargo com área; a leitura de e-mail pede as categorias contato e interação, só o atendimento e a ouvidoria;
-# agenda, planilhas, documentos e anexos pedem categorias comuns, então todo cargo com área, decisão G1).
-_INTERNAS = {CONSULTAR_JIRA, ABRIR_JIRA, COMENTAR_JIRA, ENVIAR_SLACK, ENVIAR_TELEGRAM} | set(ESCRITORIO)
+# agenda, planilhas, documentos e anexos pedem categorias comuns, então todo cargo com área, decisão G1; a caixa
+# pessoal do Gmail também, mas só lê se a pessoa permitir, decisão K27).
+_INTERNAS = {
+    CONSULTAR_JIRA, LISTAR_MEUS_JIRA, BUSCAR_CHAMADOS_JIRA, ABRIR_JIRA, COMENTAR_JIRA, ATRIBUIR_JIRA, MUDAR_SITUACAO_JIRA,
+    ENVIAR_SLACK, LER_SLACK, REAGIR_SLACK, CRIAR_CANAL_SLACK, ENVIAR_TELEGRAM, BUSCAR_EMAILS_GMAIL,
+} | set(ESCRITORIO)
 EXTERNAS_DO_CARGO = {
     "atendente_n1": _INTERNAS | {BUSCAR_EMAILS},
     "especialista_n2": _INTERNAS | {BUSCAR_EMAILS},

@@ -6,32 +6,46 @@ função devolve `(status, cabecalhos, corpo_em_bytes)`. Os pedidos ficam em `se
 conferir o que o conector mandou (inclusive o corpo: aqui os dados são sintéticos).
 
 Formatos, da documentação oficial (os valores são inventados):
-- Jira Cloud REST v3: https://developer.atlassian.com/cloud/jira/platform/rest/v3/ (issue, comment, myself,
-  project, issue/createmeta/{projeto}/issuetypes). Erros como {"errorMessages": [...], "errors": {...}}.
-- Slack Web API: https://docs.slack.dev/reference/methods/chat.postMessage, auth.test e conversations.info.
-  Recusa com HTTP 200 e {"ok": false, "error": "..."}; limite com HTTP 429 e Retry-After.
-- Telegram Bot API: https://core.telegram.org/bots/api (sendMessage, getMe e getChat). Recusa com
+- Jira Cloud REST v3 pela Atlassian (OAuth 2.0 3LO): https://developer.atlassian.com/cloud/jira/platform/oauth-2-3lo-apps/
+  (oauth/token com corpo JSON, accessible-resources e ex/jira/{cloudid}/rest/api/3/...). Erros como
+  {"errorMessages": [...], "errors": {...}}. O token é de cada pessoa.
+- Slack Web API: https://docs.slack.dev/reference/methods/oauth.v2.access (token da pessoa em `authed_user`) e
+  chat.postMessage. Recusa com HTTP 200 e {"ok": false, "error": "..."}; limite com HTTP 429 e Retry-After.
+- Telegram Bot API: https://core.telegram.org/bots/api (sendMessage, getMe, getChat e getUpdates). Recusa com
   {"ok": false, "error_code": 400, "description": "Bad Request: chat not found"}.
 """
 
-import base64
 import json
+import re
 import threading
 import time
 from dataclasses import dataclass
+from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
+from ferramentas.integracoes import credenciais
+
 JSON = {"Content-Type": "application/json; charset=utf-8"}
 
-JIRA_EMAIL = "plataforma@stonelab.example"
-JIRA_TOKEN = "ATATT3xFfGF0-token-de-teste-do-jira-0123456789"
+ANA = "F0001"  # a pessoa dos testes (Ana, atendente N1)
+ATLASSIAN_CLIENT_ID = "abcdEFGH1234abcdEFGH1234abcd"
+ATLASSIAN_CLIENT_SECRET = "segredo-atlassian-teste"
+ATLASSIAN_REDIRECT_URI = "http://localhost:8000/conectores/retorno/jira"
+JIRA_SITE = "https://stonelab.atlassian.net"
+JIRA_CLOUDID = "1a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d"
+JIRA_TOKEN = "token-jira-teste-token-jira-teste"
+JIRA_RENOVACAO = "renovacao-de-teste-do-jira-0123456789"
 JIRA_PROJETOS = "KAN,PLAT"
 JIRA_TIPOS = "Tarefa,Bug"
-SLACK_TOKEN = "xoxb-1111111111-2222222222-tokendeteste"
+SLACK_CLIENT_ID = "1111111111.2222222222"
+SLACK_CLIENT_SECRET = "segredoslackteste"
+SLACK_REDIRECT_URI = "http://localhost:8000/conectores/retorno/slack"
+SLACK_TOKEN = "xoxp-1111111111-2222222222-3333333333-tokendeteste"
 SLACK_CANAIS = "financeiro:C0123ABCD,plantao:C0456EFGH,arquivado:C0789IJKL"
 TELEGRAM_TOKEN = "123456789:AAH-token-de-teste-do-telegram-abcdefg"
 TELEGRAM_CHATS = "plantao:-1001234567890,coordenacao:987654321"
+TELEGRAM_BOT = "stonelab_plataforma_bot"
 
 
 @dataclass
@@ -40,6 +54,7 @@ class Pedido:
     caminho: str
     cabecalhos: dict
     corpo: object
+    formulario: dict | None = None  # corpo application/x-www-form-urlencoded (endereço de token do Slack)
 
     @property
     def rota(self):
@@ -59,11 +74,14 @@ class _Atendimento(BaseHTTPRequestHandler):
         servidor = self.server
         tamanho = int(self.headers.get("Content-Length") or 0)
         bruto = self.rfile.read(tamanho) if tamanho else b""
+        formulario = None
         try:
             corpo = json.loads(bruto) if bruto else None
         except ValueError:
             corpo = bruto
-        pedido = Pedido(self.command, self.path, {k.lower(): v for k, v in self.headers.items()}, corpo)
+            if "x-www-form-urlencoded" in self.headers.get("Content-Type", ""):
+                formulario = {k: v[0] for k, v in parse_qs(bruto.decode(), keep_blank_values=True).items()}
+        pedido = Pedido(self.command, self.path, {k.lower(): v for k, v in self.headers.items()}, corpo, formulario)
         servidor.pedidos.append(pedido)
         if servidor.atraso:
             time.sleep(servidor.atraso)
@@ -78,7 +96,7 @@ class _Atendimento(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(resposta)
 
-    do_GET = do_POST = _atender
+    do_GET = do_POST = do_PUT = _atender
 
     def log_message(self, *args):
         return
@@ -128,8 +146,36 @@ def _comentario(numero, texto, quando):
     }
 
 
+def _pessoa_do_jira(id_conta, nome, tipo="atlassian", ativa=True):
+    return {
+        "accountId": id_conta,
+        "displayName": nome,
+        "emailAddress": f"{id_conta}@stonelab.example",
+        "accountType": tipo,
+        "active": ativa,
+    }
+
+
+def _chamado_simples(projeto, resumo, situacao, categoria, responsavel, atualizado):
+    return {
+        "summary": resumo,
+        "status": {"name": situacao, "statusCategory": {"key": categoria}},
+        "issuetype": {"name": "Tarefa"},
+        "priority": {"name": "Média"},
+        "created": "2026-11-10T10:00:00.000-0300",
+        "updated": atualizado,
+        "description": adf(f"Detalhes de: {resumo}"),
+        "project": {"key": projeto},
+        "assignee": responsavel,
+        "comentarios": [],
+    }
+
+
+CATEGORIAS_DO_JIRA = {"To Do": "new", "In Progress": "indeterminate", "Done": "done"}
+
+
 class JiraDeTeste:
-    """Um Jira em memória: projetos KAN e PLAT, tipos por projeto, o chamado KAN-7 com 7 comentários."""
+    """Um Jira em memória: projetos KAN e PLAT, tipos por projeto, o chamado KAN-7 com 7 comentários, pessoas e fluxo."""
 
     def __init__(self):
         self.tipos_por_projeto = {"KAN": {"Tarefa", "Bug"}, "PLAT": {"Tarefa"}, "RH": {"Tarefa"}}
@@ -149,33 +195,106 @@ class JiraDeTeste:
             },
             "RH-1": {"summary": "Chamado de outro projeto", "project": {"key": "RH"}, "comentarios": []},
         }
+        self.pessoas = {
+            "conta-ana": _pessoa_do_jira("conta-ana", "Ana Atendente"),
+            "conta-bruno": _pessoa_do_jira("conta-bruno", "Bruno Lima"),
+            "conta-carla-s": _pessoa_do_jira("conta-carla-s", "Carla Souza"),
+            "conta-carla-d": _pessoa_do_jira("conta-carla-d", "Carla Dias"),
+            "conta-robo": _pessoa_do_jira("conta-robo", "Robô de automação", tipo="app"),
+            "conta-inativa": _pessoa_do_jira("conta-inativa", "Diego Desligado", ativa=False),
+        }
+        self.contas = {ANA: "conta-ana"}  # pessoa da plataforma -> conta Atlassian
+        self.chamados["KAN-7"]["assignee"] = self.pessoas["conta-bruno"]
+        self.chamados["KAN-8"] = _chamado_simples(
+            "KAN", "Acesso ao relatório semanal de chargebacks", "A fazer", "new", None, "2026-11-22T09:00:00.000-0300"
+        )
+        self.chamados["KAN-9"] = _chamado_simples(
+            "KAN", "Revisar regras de antecipação", "Concluído", "done", self.pessoas["conta-ana"],
+            "2026-11-19T09:00:00.000-0300",
+        )
+        self.chamados["PLAT-3"] = _chamado_simples(
+            "PLAT", "Ajustar o painel de atendimento", "Em andamento", "indeterminate", self.pessoas["conta-ana"],
+            "2026-11-23T09:00:00.000-0300",
+        )
+        # situação de hoje -> [(id, nome da mudança, situação de destino)]
+        self.fluxo = {
+            "A fazer": [("11", "Iniciar", "Em andamento"), ("31", "Concluir", "Concluído")],
+            "Em andamento": [("21", "Voltar", "A fazer"), ("31", "Concluir", "Concluído")],
+            "Concluído": [("41", "Reabrir", "Em andamento")],
+        }
+        self.categoria_da_situacao = {"A fazer": "new", "Em andamento": "indeterminate", "Concluído": "done"}
+        self.consultas_jql = []
+        self.sem_permissao_de_atribuir = False
+        self.exigir_resolucao = False  # o fluxo pede um campo que a plataforma não preenche
         self.proximo = 124
-        self.autorizacao = "Basic " + base64.b64encode(f"{JIRA_EMAIL}:{JIRA_TOKEN}".encode()).decode()
+        self.tokens = {JIRA_TOKEN: ANA}  # token de acesso -> pessoa
+        self.codigos = {}
+        self.renovacoes = {JIRA_RENOVACAO: ANA}
+        self.sites = [{"id": JIRA_CLOUDID, "url": JIRA_SITE, "name": "stonelab", "scopes": ["read:jira-work"]}]
+        self.contador = 0
+        self.escopos_do_app = "read:jira-work write:jira-work read:jira-user offline_access"
+
+    def consentir(self, usuario, url_de_autorizacao):
+        """A pessoa clica em "permitir": devolve o `code` e o `state` que viriam no endereço de retorno."""
+        consulta = {k: v[0] for k, v in parse_qs(urlsplit(url_de_autorizacao).query).items()}
+        assert consulta["audience"] == "api.atlassian.com" and consulta["prompt"] == "consent"
+        assert consulta["client_id"] == ATLASSIAN_CLIENT_ID and consulta["redirect_uri"] == ATLASSIAN_REDIRECT_URI
+        assert "code_challenge" not in consulta and "offline_access" in consulta["scope"].split()
+        self.contador += 1
+        codigo = f"codigo-do-jira-{self.contador}"
+        self.codigos[codigo] = usuario
+        return codigo, consulta["state"]
+
+    def _token(self, usuario):
+        self.contador += 1
+        acesso = f"token-de-acesso-do-jira-{self.contador}-0123456789"
+        renovacao = f"renovacao-do-jira-{self.contador}-0123456789"
+        self.tokens[acesso] = usuario
+        self.renovacoes[renovacao] = usuario
+        return resposta_json(
+            {"access_token": acesso, "expires_in": 3600, "token_type": "Bearer", "refresh_token": renovacao,
+             "scope": self.escopos_do_app}
+        )
+
+    def _endereco_de_token(self, pedido):
+        corpo = pedido.corpo if isinstance(pedido.corpo, dict) else {}
+        if corpo.get("client_id") != ATLASSIAN_CLIENT_ID or corpo.get("client_secret") != ATLASSIAN_CLIENT_SECRET:
+            return resposta_json({"error": "access_denied", "error_description": "Unauthorized"}, 403)
+        if corpo.get("grant_type") == "authorization_code":
+            usuario = self.codigos.pop(corpo.get("code"), None)
+            if usuario is None or corpo.get("redirect_uri") != ATLASSIAN_REDIRECT_URI:
+                return resposta_json({"error": "invalid_grant", "error_description": "código vencido"}, 403)
+            return self._token(usuario)
+        if corpo.get("grant_type") == "refresh_token":
+            usuario = self.renovacoes.get(corpo.get("refresh_token"))
+            if usuario is None:
+                return resposta_json({"error": "invalid_grant", "error_description": "revogado"}, 403)
+            return self._token(usuario)
+        return resposta_json({"error": "unsupported_grant_type"}, 400)
 
     def _nao_encontrado(self):
         return resposta_json({"errorMessages": ["Issue does not exist or you do not have permission to see it."], "errors": {}}, 404)
 
     def __call__(self, pedido):
-        if pedido.cabecalhos.get("authorization") != self.autorizacao:
-            return resposta_json({"errorMessages": ["You are not authenticated. Authentication required."]}, 401)
+        if pedido.rota == "/oauth/token":
+            return self._endereco_de_token(pedido)
+        autorizacao = pedido.cabecalhos.get("authorization", "")
+        if self.tokens.get(autorizacao.removeprefix("Bearer ")) is None:
+            return resposta_json({"code": 401, "message": "Unauthorized"}, 401)
+        if pedido.rota == "/oauth/token/accessible-resources":
+            return resposta_json(self.sites)
         partes = pedido.rota.strip("/").split("/")
-        if partes[:3] != ["rest", "api", "3"]:
+        if partes[:3] != ["ex", "jira", JIRA_CLOUDID] or partes[3:6] != ["rest", "api", "3"]:
             return resposta_json({"errorMessages": ["not found"]}, 404)
-        partes = partes[3:]
-        if partes == ["myself"]:
-            return resposta_json({"accountId": "5b10ac8d82e05b22cc7d4ef5", "emailAddress": JIRA_EMAIL, "active": True})
-        if len(partes) == 2 and partes[0] == "project":
-            if partes[1] not in self.tipos_por_projeto:
-                return resposta_json({"errorMessages": ["No project could be found with key."]}, 404)
-            return resposta_json({"id": "10000", "key": partes[1], "name": f"Projeto {partes[1]}"})
-        if partes[:2] == ["issue", "createmeta"] and len(partes) == 4 and partes[3] == "issuetypes":
-            tipos = self.tipos_por_projeto.get(partes[2])
-            if tipos is None:
-                return resposta_json({"errorMessages": ["No project could be found with key."]}, 404)
-            lista = [{"id": str(10001 + n), "name": nome} for n, nome in enumerate(sorted(tipos))]
-            return resposta_json({"startAt": 0, "maxResults": 50, "total": len(lista), "issueTypes": lista})
+        partes = partes[6:]
         if partes == ["issue"] and pedido.metodo == "POST":
             return self._criar(pedido.corpo)
+        if partes == ["search", "jql"] and pedido.metodo == "GET":
+            return self._buscar(pedido.consulta, self.contas[self.tokens[autorizacao.removeprefix("Bearer ")]])
+        if partes == ["myself"] and pedido.metodo == "GET":
+            return resposta_json(self.pessoas[self.contas[self.tokens[autorizacao.removeprefix("Bearer ")]]])
+        if partes == ["user", "assignable", "search"] and pedido.metodo == "GET":
+            return self._pessoas_para_atribuir(pedido.consulta)
         if len(partes) >= 2 and partes[0] == "issue":
             chamado = self.chamados.get(partes[1])
             if chamado is None:
@@ -183,6 +302,12 @@ class JiraDeTeste:
             if len(partes) == 2:
                 campos = {k: v for k, v in chamado.items() if k != "comentarios"}
                 return resposta_json({"id": "10007", "key": partes[1], "fields": campos})
+            if partes[2:] == ["assignee"] and pedido.metodo == "PUT":
+                return self._atribuir(chamado, pedido.corpo)
+            if partes[2:] == ["transitions"] and pedido.metodo == "GET":
+                return self._transicoes(chamado)
+            if partes[2:] == ["transitions"] and pedido.metodo == "POST":
+                return self._mudar_situacao(chamado, pedido.corpo)
             if partes[2] == "comment" and pedido.metodo == "GET":
                 return self._comentarios(chamado, pedido.consulta)
             if partes[2] == "comment" and pedido.metodo == "POST":
@@ -191,6 +316,72 @@ class JiraDeTeste:
                 chamado["comentarios"].append(novo)
                 return resposta_json(novo, 201)
         return resposta_json({"errorMessages": ["not found"]}, 404)
+
+    def _buscar(self, consulta, conta_de_quem_pede):
+        """O que a JQL do conector pede, no formato que ele manda (project in, statusCategory in, assignee, text ~)."""
+        jql = consulta["jql"][0]
+        self.consultas_jql.append(jql)
+        maximo = int(consulta.get("maxResults", ["50"])[0])
+        projetos = re.findall(r'"([^"]+)"', re.search(r"project in \(([^)]*)\)", jql).group(1))
+        categorias = re.search(r"statusCategory in \(([^)]*)\)", jql)
+        categorias = {CATEGORIAS_DO_JIRA[c] for c in re.findall(r'"([^"]+)"', categorias.group(1))} if categorias else None
+        palavras = re.search(r'text ~ "([^"]*)"', jql)
+        palavras = palavras.group(1).casefold().split() if palavras else []
+        achados = []
+        for chave, chamado in self.chamados.items():
+            dono = chamado.get("assignee")
+            conteudo = (chamado.get("summary", "") + json.dumps(chamado.get("description", ""), ensure_ascii=False)).casefold()
+            passa = (
+                chamado.get("project", {}).get("key") in projetos
+                and (categorias is None or chamado["status"]["statusCategory"]["key"] in categorias)
+                and ("assignee = currentUser()" not in jql or (dono or {}).get("accountId") == conta_de_quem_pede)
+                and ("assignee is EMPTY" not in jql or dono is None)
+                and all(palavra in conteudo for palavra in palavras)
+            )
+            if passa:
+                achados.append((chave, chamado))
+        achados.sort(key=lambda par: par[1]["updated"], reverse=True)
+        campos = ("summary", "status", "issuetype", "priority", "updated", "duedate")
+        itens = [
+            {"id": chave, "key": chave, "fields": {c: v for c, v in chamado.items() if c in campos}}
+            for chave, chamado in achados[:maximo]
+        ]
+        resposta = {"issues": itens, "isLast": len(achados) <= maximo}
+        if len(achados) > maximo:
+            resposta["nextPageToken"] = "proxima-pagina"
+        return resposta_json(resposta)
+
+    def _pessoas_para_atribuir(self, consulta):
+        busca = consulta.get("query", [""])[0].casefold()
+        encontradas = [p for p in self.pessoas.values() if busca in p["displayName"].casefold()]
+        return resposta_json(encontradas[: int(consulta.get("maxResults", ["50"])[0])])
+
+    def _atribuir(self, chamado, corpo):
+        if self.sem_permissao_de_atribuir:
+            return resposta_json({"errorMessages": ["You do not have permission to assign issues."], "errors": {}}, 403)
+        id_conta = corpo.get("accountId") if isinstance(corpo, dict) else None
+        if id_conta is not None and id_conta not in self.pessoas:
+            return resposta_json({"errorMessages": [], "errors": {"assignee": "User does not exist."}}, 400)
+        chamado["assignee"] = self.pessoas[id_conta] if id_conta else None
+        return 204, {}, b""
+
+    def _transicoes(self, chamado):
+        lista = [
+            {"id": id_, "name": nome, "to": {"name": destino, "statusCategory": {"key": self.categoria_da_situacao[destino]}}}
+            for id_, nome, destino in self.fluxo[chamado["status"]["name"]]
+        ]
+        return resposta_json({"transitions": lista})
+
+    def _mudar_situacao(self, chamado, corpo):
+        id_ = ((corpo or {}).get("transition") or {}).get("id")
+        escolhida = next((t for t in self.fluxo[chamado["status"]["name"]] if t[0] == id_), None)
+        if escolhida is None:
+            return resposta_json({"errorMessages": ["Transition is not valid for this issue."], "errors": {}}, 400)
+        if self.exigir_resolucao:
+            return resposta_json({"errorMessages": [], "errors": {"resolution": "Resolution is required."}}, 400)
+        destino = escolhida[2]
+        chamado["status"] = {"name": destino, "statusCategory": {"key": self.categoria_da_situacao[destino]}}
+        return 204, {}, b""
 
     def _comentarios(self, chamado, consulta):
         maximo = int(consulta.get("maxResults", ["50"])[0])
@@ -218,41 +409,87 @@ class JiraDeTeste:
 
 def ambiente_do_jira(servidor, **extra):
     return {
-        "JIRA_URL": servidor.url,
-        "JIRA_EMAIL": JIRA_EMAIL,
-        "JIRA_TOKEN": JIRA_TOKEN,
+        "ATLASSIAN_URL": servidor.url,
+        "ATLASSIAN_CLIENT_ID": ATLASSIAN_CLIENT_ID,
+        "ATLASSIAN_CLIENT_SECRET": ATLASSIAN_CLIENT_SECRET,
+        "ATLASSIAN_REDIRECT_URI": ATLASSIAN_REDIRECT_URI,
+        "JIRA_URL": JIRA_SITE,
         "JIRA_PROJETOS": JIRA_PROJETOS,
         "JIRA_TIPOS": JIRA_TIPOS,
         **extra,
     }
 
 
+def ligar_jira(
+    pessoa=ANA, escopos=("read:jira-work", "write:jira-work", "read:jira-user", "offline_access"), token=JIRA_TOKEN
+):
+    """A pessoa já tem a conta Jira ligada (sem passar pela tela de consentimento)."""
+    credenciais.provedor().guardar(
+        pessoa,
+        "jira",
+        credenciais.Credencial(
+            token, credenciais.agora() + timedelta(hours=1), frozenset(escopos), JIRA_RENOVACAO, "stonelab.atlassian.net",
+            {"cloudid": JIRA_CLOUDID},
+        ),
+    )
+
+
 # --- Slack -----------------------------------------------------------------------------------------------
 
 
 class SlackDeTeste:
-    """Canais C0123ABCD e C0456EFGH com o bot dentro; C0789IJKL arquivado; o resto não existe."""
+    """Um Slack em memória: cada pessoa tem o token dela (`oauth.v2.access`); C0789IJKL está arquivado e o resto não existe."""
 
     def __init__(self):
         self.publicadas = []
         self.recusa_seguinte = None  # força um {"ok": false, "error": ...} no próximo chat.postMessage
-        self.canais = {
-            "C0123ABCD": {"name": "financeiro", "is_member": True, "is_archived": False},
-            "C0456EFGH": {"name": "plantao", "is_member": True, "is_archived": False},
-            "C0789IJKL": {"name": "arquivado", "is_member": False, "is_archived": True},
-        }
+        self.tokens = {SLACK_TOKEN: ANA}  # token da pessoa -> pessoa
+        self.codigos = {}
+        self.revogados = []
+        self.contador = 0
+        self.escopo_concedido = "chat:write"
+        # Leitura e escrita nos canais: os do .env de teste, da mais antiga para a mais nova (o Slack devolve ao contrário).
+        self.historico = {"C0123ABCD": [], "C0456EFGH": []}
+        self.reacoes = []  # (canal, ts, nome)
+        self.canais_criados = []  # o que `conversations.create` recebeu
+
+    def consentir(self, usuario, url_de_autorizacao, escopos="chat:write"):
+        """A pessoa clica em "permitir": devolve o `code` e o `state` que viriam no endereço de retorno.
+
+        `escopos`: o que a tela de consentimento deve estar pedindo (separado por vírgula, em qualquer ordem)."""
+        consulta = {k: v[0] for k, v in parse_qs(urlsplit(url_de_autorizacao).query).items()}
+        assert set(consulta["user_scope"].split(",")) == set(escopos.split(",")) and "scope" not in consulta  # só o da pessoa
+        assert consulta["client_id"] == SLACK_CLIENT_ID and consulta["redirect_uri"] == SLACK_REDIRECT_URI
+        assert "code_challenge" not in consulta
+        self.contador += 1
+        codigo = f"codigo-do-slack-{self.contador}"
+        self.codigos[codigo] = usuario
+        return codigo, consulta["state"]
+
+    def _endereco_de_token(self, pedido):
+        f = pedido.formulario or {}
+        if f.get("client_id") != SLACK_CLIENT_ID or f.get("client_secret") != SLACK_CLIENT_SECRET:
+            return resposta_json({"ok": False, "error": "invalid_client_id"})
+        usuario = self.codigos.pop(f.get("code"), None)
+        if usuario is None or f.get("redirect_uri") != SLACK_REDIRECT_URI:
+            return resposta_json({"ok": False, "error": "invalid_code"})
+        self.contador += 1
+        token = f"xoxp-1111111111-2222222222-{self.contador:010d}-tokendeteste"
+        self.tokens[token] = usuario
+        return resposta_json(
+            {"ok": True, "app_id": "A0001", "team": {"id": "T0001", "name": "Stonelab"},
+             "authed_user": {"id": "U0001", "scope": self.escopo_concedido, "access_token": token, "token_type": "user"}}
+        )
 
     def __call__(self, pedido):
-        if pedido.cabecalhos.get("authorization") != f"Bearer {SLACK_TOKEN}":
+        if pedido.rota == "/oauth.v2.access":
+            return self._endereco_de_token(pedido)
+        token = pedido.cabecalhos.get("authorization", "").removeprefix("Bearer ")
+        if pedido.rota == "/auth.revoke":
+            self.revogados.append((pedido.formulario or {}).get("token") or token)
+            return resposta_json({"ok": True, "revoked": True})
+        if token not in self.tokens:
             return resposta_json({"ok": False, "error": "invalid_auth"})
-        if pedido.rota == "/auth.test":
-            return resposta_json({"ok": True, "url": "https://stonelab.slack.com/", "team": "Stonelab", "user": "plataforma",
-                                  "team_id": "T0001", "user_id": "U0001", "bot_id": "B0001"})
-        if pedido.rota == "/conversations.info":
-            canal = pedido.consulta.get("channel", [""])[0]
-            if canal not in self.canais:
-                return resposta_json({"ok": False, "error": "channel_not_found"})
-            return resposta_json({"ok": True, "channel": {"id": canal, **self.canais[canal]}})
         if pedido.rota == "/chat.postMessage" and pedido.metodo == "POST":
             if self.recusa_seguinte:
                 erro, self.recusa_seguinte = self.recusa_seguinte, None
@@ -267,11 +504,85 @@ class SlackDeTeste:
             self.publicadas.append(pedido.corpo)
             ts = f"1700000000.{len(self.publicadas):06d}"
             return resposta_json({"ok": True, "channel": canal, "ts": ts, "message": {"text": pedido.corpo.get("text"), "ts": ts}})
+        if pedido.rota in ("/conversations.history", "/conversations.replies"):
+            return self._ler(pedido)
+        if pedido.rota == "/reactions.add" and pedido.metodo == "POST":
+            return self._reagir(pedido)
+        if pedido.rota == "/conversations.create" and pedido.metodo == "POST":
+            return self._criar_canal(pedido)
         return resposta_json({"ok": False, "error": "unknown_method"}, 404)
+
+    def _recusa(self):
+        if self.recusa_seguinte:
+            erro, self.recusa_seguinte = self.recusa_seguinte, None
+            if erro == "ratelimited":
+                return resposta_json({"ok": False, "error": "ratelimited"}, 429, {"Retry-After": "30"})
+            return resposta_json({"ok": False, "error": erro})
+        return None
+
+    def adicionar(self, canal, ts, texto, usuario="U0002", **extra):
+        """Põe uma mensagem no canal (a ordem de chamada é a ordem do tempo)."""
+        self.historico[canal].append({"type": "message", "user": usuario, "text": texto, "ts": ts, **extra})
+
+    def _ler(self, pedido):
+        if (recusa := self._recusa()) is not None:
+            return recusa
+        consulta = {k: v[0] for k, v in pedido.consulta.items()}
+        mensagens = self.historico.get(consulta.get("channel"))
+        if mensagens is None:
+            return resposta_json({"ok": False, "error": "channel_not_found"})
+        limite = int(consulta.get("limit", 100))
+        if pedido.rota == "/conversations.replies":
+            raiz = [m for m in mensagens if m["ts"] == consulta.get("ts")]
+            if not raiz:
+                return resposta_json({"ok": False, "error": "thread_not_found"})
+            lista = raiz + [m for m in mensagens if m.get("thread_ts") == consulta["ts"] and m["ts"] != consulta["ts"]]
+        else:
+            lista = [m for m in mensagens if m.get("thread_ts") in (None, m["ts"])][::-1]  # respostas não vêm no canal
+            if "latest" in consulta:
+                fim = float(consulta["latest"])
+                lista = [m for m in lista if float(m["ts"]) < fim or (consulta.get("inclusive") == "true" and float(m["ts"]) == fim)]
+        return resposta_json({"ok": True, "messages": lista[:limite], "has_more": len(lista) > limite})
+
+    def _reagir(self, pedido):
+        if (recusa := self._recusa()) is not None:
+            return recusa
+        canal, ts, nome = (pedido.corpo.get(chave) for chave in ("channel", "timestamp", "name"))
+        if canal not in self.historico:
+            return resposta_json({"ok": False, "error": "channel_not_found"})
+        if not any(m["ts"] == ts for m in self.historico[canal]):
+            return resposta_json({"ok": False, "error": "message_not_found"})
+        if (canal, ts, nome) in self.reacoes:
+            return resposta_json({"ok": False, "error": "already_reacted"})
+        self.reacoes.append((canal, ts, nome))
+        return resposta_json({"ok": True})
+
+    def _criar_canal(self, pedido):
+        if (recusa := self._recusa()) is not None:
+            return recusa
+        nome = pedido.corpo.get("name")
+        if any(criado["name"] == nome for criado in self.canais_criados):
+            return resposta_json({"ok": False, "error": "name_taken"})
+        self.canais_criados.append(dict(pedido.corpo))
+        return resposta_json({"ok": True, "channel": {"id": f"C0NEW{len(self.canais_criados):05d}", "name": nome}})
 
 
 def ambiente_do_slack(servidor, **extra):
-    return {"SLACK_URL": servidor.url, "SLACK_TOKEN": SLACK_TOKEN, "SLACK_CANAIS": SLACK_CANAIS, **extra}
+    return {
+        "SLACK_URL": servidor.url,
+        "SLACK_CLIENT_ID": SLACK_CLIENT_ID,
+        "SLACK_CLIENT_SECRET": SLACK_CLIENT_SECRET,
+        "SLACK_REDIRECT_URI": SLACK_REDIRECT_URI,
+        "SLACK_CANAIS": SLACK_CANAIS,
+        **extra,
+    }
+
+
+def ligar_slack(pessoa=ANA, token=SLACK_TOKEN, escopos=("chat:write",)):
+    """A pessoa já tem a conta Slack ligada (sem passar pela tela de consentimento), com os `escopos` que permitiu."""
+    credenciais.provedor().guardar(
+        pessoa, "slack", credenciais.Credencial(token, credenciais.SEM_VALIDADE, frozenset(escopos), None, "Stonelab")
+    )
 
 
 # --- Telegram --------------------------------------------------------------------------------------------
@@ -282,6 +593,20 @@ class TelegramDeTeste:
 
     def __init__(self):
         self.enviadas = []
+        self.mensagens_do_bot = []  # o que as pessoas escreveram ao bot (getUpdates)
+
+    def pessoa_escreve(self, texto, chat_id=555000111, tipo="private", nome="Ana"):
+        """A pessoa abre o link do bot e toca em Iniciar (ou escreve algo)."""
+        numero = len(self.mensagens_do_bot) + 1
+        self.mensagens_do_bot.append(
+            {"update_id": 900 + numero, "message": {"message_id": numero, "text": texto, "date": 1700000000,
+                                                    "chat": {"id": chat_id, "type": tipo, "first_name": nome}}}
+        )
+
+    def _chats_do_bot(self):
+        """Os grupos em que o bot está e os chats privados de quem já escreveu para ele."""
+        privados = {str(m["message"]["chat"]["id"]) for m in self.mensagens_do_bot}
+        return {"-1001234567890", "987654321"} | privados
 
     def __call__(self, pedido):
         prefixo = f"/bot{TELEGRAM_TOKEN}/"
@@ -290,14 +615,16 @@ class TelegramDeTeste:
         metodo = pedido.rota[len(prefixo):]
         if metodo == "getMe":
             return resposta_json({"ok": True, "result": {"id": 123456789, "is_bot": True, "first_name": "Plataforma",
-                                                         "username": "stonelab_plataforma_bot"}})
+                                                         "username": TELEGRAM_BOT}})
+        if metodo == "getUpdates":
+            return resposta_json({"ok": True, "result": list(self.mensagens_do_bot)})
         if metodo == "getChat":
             chat_id = pedido.consulta.get("chat_id", [""])[0]
-            if chat_id not in ("-1001234567890", "987654321"):
+            if chat_id not in self._chats_do_bot():
                 return resposta_json({"ok": False, "error_code": 400, "description": "Bad Request: chat not found"}, 400)
             return resposta_json({"ok": True, "result": {"id": int(chat_id), "type": "group", "title": "Plantão"}})
         if metodo == "sendMessage" and pedido.metodo == "POST":
-            if str(pedido.corpo.get("chat_id")) not in ("-1001234567890", "987654321"):
+            if str(pedido.corpo.get("chat_id")) not in self._chats_do_bot():
                 return resposta_json({"ok": False, "error_code": 400, "description": "Bad Request: chat not found"}, 400)
             self.enviadas.append(pedido.corpo)
             return resposta_json({"ok": True, "result": {"message_id": 40 + len(self.enviadas), "date": 1700000000,
@@ -306,4 +633,10 @@ class TelegramDeTeste:
 
 
 def ambiente_do_telegram(servidor, **extra):
-    return {"TELEGRAM_URL": servidor.url, "TELEGRAM_TOKEN": TELEGRAM_TOKEN, "TELEGRAM_CHATS": TELEGRAM_CHATS, **extra}
+    return {
+        "TELEGRAM_URL": servidor.url,
+        "TELEGRAM_TOKEN": TELEGRAM_TOKEN,
+        "TELEGRAM_BOT_USUARIO": TELEGRAM_BOT,
+        "TELEGRAM_CHATS": TELEGRAM_CHATS,
+        **extra,
+    }

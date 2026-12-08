@@ -14,13 +14,14 @@ Segurança e LGPD:
   o comando IMAP. O filtro de assunto é feito aqui, depois de ler os cabeçalhos.
 - Volta só o necessário: remetente, assunto, data e um trecho do texto, com teto de mensagens e de tamanho. A
   ferramenta mascara e marca tudo como conteúdo de terceiros.
+- O trecho é o que a pessoa veria ao abrir a mensagem: texto escondido no HTML (letra da cor do fundo, fonte zero,
+  `display:none`, comentário) é descartado e a mensagem volta com um `aviso` (ver `ferramentas/texto_visivel.py`).
 - Erros e logs levam só a etapa e o tipo da falha: nada de host, usuário, senha, endereço ou texto.
 
 No modo simulado, a caixa é montada com as interações por e-mail do mundo simulado (o CRM do mock) e a resposta
 diz isso em `fonte`. Protocolo: IMAP4rev1 (RFC 3501), pelo `imaplib` da biblioteca padrão.
 """
 
-import email
 import imaplib
 import os
 import re
@@ -28,9 +29,6 @@ import ssl
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from email import policy
-from email.utils import parseaddr, parsedate_to_datetime
-from zoneinfo import ZoneInfo
 
 from mock import falhas
 
@@ -39,6 +37,12 @@ from ferramentas.email_smtp import HOST_RE, HOSTS_LOCAIS, PORTA_RE, endereco_val
 from ferramentas.integracoes.cliente_http import CredencialRecusada, RespostaInvalida
 from ferramentas.integracoes.conector import Conector, ConfiguracaoInvalida
 from ferramentas.integracoes.registro import registrar
+from ferramentas.integracoes.resumo_de_mensagem import (
+    FUSO_DA_CAIXA,
+    TAMANHO_DO_TRECHO,
+    TAMANHO_MAXIMO_DA_MENSAGEM,
+    resumir,
+)
 
 SEGURANCAS = ("ssl", "starttls", "nenhuma")
 PORTA_PADRAO = {"ssl": 993, "starttls": 143, "nenhuma": 1143}
@@ -46,14 +50,8 @@ PADRAO_PASTA = re.compile(r"[A-Za-z0-9 _./\[\]-]{1,60}")  # ASCII e sem aspas: v
 PASTA_PADRAO = "INBOX"
 TEMPO_LIMITE = 15  # segundos por operação de rede
 CABECALHOS_LIDOS_NO_MAXIMO = 50  # quantas mensagens recentes entram no filtro de assunto
-TAMANHO_MAXIMO_DA_MENSAGEM = 256_000  # maior que isso, só o cabeçalho é lido
-TAMANHO_DO_TRECHO = 1500
-TAMANHO_DO_ASSUNTO = 200
 MESES_DO_IMAP = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
-PADRAO_TAG_HTML = re.compile(r"<[^>]{0,500}>")
 PADRAO_TAMANHO = re.compile(rb"RFC822\.SIZE (\d{1,12})")
-FUSO_DA_CAIXA = ZoneInfo("America/Sao_Paulo")
-TRECHO_DE_MENSAGEM_GRANDE = "(mensagem grande demais para mostrar aqui; abra na caixa de e-mail)"
 FONTE_REAL = "Caixa de e-mail da plataforma"
 FONTE_SIMULADA = "Caixa simulada (modo de demonstração): mensagens do mundo simulado, não de uma caixa de verdade"
 MENSAGEM_TESTE_SIMULADO = "Modo simulado: a caixa é montada com o mundo simulado, sem conectar a servidor nenhum."
@@ -81,39 +79,6 @@ def criterio_de_remetentes(enderecos):
     if len(enderecos) == 1:
         return ["FROM", f'"{enderecos[0]}"']
     return ["OR", "FROM", f'"{enderecos[0]}"', *criterio_de_remetentes(enderecos[1:])]
-
-
-def _texto_do_corpo(mensagem):
-    parte = mensagem.get_body(preferencelist=("plain", "html"))
-    if parte is None:
-        return ""
-    try:
-        texto = parte.get_content()
-    except (LookupError, ValueError):  # charset desconhecido ou corpo quebrado
-        return ""
-    if parte.get_content_type() == "text/html":
-        texto = PADRAO_TAG_HTML.sub(" ", texto)
-    return " ".join(texto.split())
-
-
-def _data_hora(valor):
-    try:
-        momento = parsedate_to_datetime(valor) if valor else None
-    except (TypeError, ValueError):
-        return None
-    if momento is None:
-        return None
-    if momento.tzinfo is None:
-        momento = momento.replace(tzinfo=FUSO_DA_CAIXA)
-    return momento.astimezone(FUSO_DA_CAIXA).isoformat(timespec="minutes")
-
-
-def _resumo_da_mensagem(bruto, com_corpo):
-    mensagem = email.message_from_bytes(bruto, policy=policy.default)
-    assunto = " ".join(str(mensagem.get("Subject", "")).split())[:TAMANHO_DO_ASSUNTO]
-    remetente = parseaddr(str(mensagem.get("From", "")))[1].lower()
-    trecho = _texto_do_corpo(mensagem)[:TAMANHO_DO_TRECHO] if com_corpo else TRECHO_DE_MENSAGEM_GRANDE
-    return {"email": remetente, "assunto": assunto, "data_hora": _data_hora(mensagem.get("Date")), "trecho": trecho}
 
 
 def _literal(resposta_do_fetch):
@@ -281,7 +246,7 @@ class ConectorEmailLeitura(Conector):
         recentes = list(reversed(ids[-CABECALHOS_LIDOS_NO_MAXIMO:]))
         escolhidos = []
         for id_mensagem in recentes:
-            cabecalho = _resumo_da_mensagem(_literal(caixa.fetch(id_mensagem, "(BODY.PEEK[HEADER])")[1]), False)
+            cabecalho = resumir(_literal(caixa.fetch(id_mensagem, "(BODY.PEEK[HEADER])")[1]), False)
             if filtro(cabecalho["assunto"]):
                 escolhidos.append(id_mensagem)
         mensagens = []
@@ -289,10 +254,10 @@ class ConectorEmailLeitura(Conector):
             tamanho = _tamanho(caixa.fetch(id_mensagem, "(RFC822.SIZE)")[1])
             if tamanho <= TAMANHO_MAXIMO_DA_MENSAGEM:
                 bruto = _literal(caixa.fetch(id_mensagem, "(BODY.PEEK[])")[1])
-                mensagens.append(_resumo_da_mensagem(bruto, True))
+                mensagens.append(resumir(bruto, True))
             else:
                 bruto = _literal(caixa.fetch(id_mensagem, "(BODY.PEEK[HEADER])")[1])
-                mensagens.append(_resumo_da_mensagem(bruto, False))
+                mensagens.append(resumir(bruto, False))
         return mensagens, len(escolhidos)
 
     def _caixa_simulada(self, codigo, desde, ate, filtro, limite):

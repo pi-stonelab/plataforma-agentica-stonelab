@@ -3,7 +3,7 @@ from contextvars import ContextVar
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from ferramentas import governanca, mascara, tamanho
+from ferramentas import governanca, leitura_de_terceiros, mascara, tamanho
 
 TIPOS_ERRO = (
     "parametro_invalido",
@@ -105,7 +105,7 @@ def _converter(regra, valor):
         if decimal.is_finite():
             return decimal
     if tipo == "data" and isinstance(valor, str) and len(valor) == 10:
-        return datetime.strptime(valor, "%Y-%m-%d").date()  # noqa: DTZ007 (só a data, sem fuso)
+        return datetime.strptime(valor, "%Y-%m-%d").date()
     raise ValueError
 
 
@@ -221,6 +221,7 @@ class Ferramenta:
             resultado = resposta("ok", dados, self.mensagem_de_sucesso)
             if self.conteudo_terceiros:
                 resultado = resposta("ok", {"conteudo_de_terceiros": dados}, MENSAGEM_TERCEIROS)
+                leitura_de_terceiros.registrar_leitura(getattr(usuario, "id_usuario", None))
         except ErroFerramenta as erro:
             resultado = resposta("erro", self._dados_do_erro(erro), erro.mensagem, erro.tipo_erro)
         except governanca.RegistroIndisponivel:  # O9, MED-1: sem rastro da intenção, nada é gravado

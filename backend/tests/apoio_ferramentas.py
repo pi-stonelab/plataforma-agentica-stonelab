@@ -9,8 +9,11 @@ from ferramentas import (
     escritas_sinteticas,
     governanca,
     integracoes,
+    leitura_de_terceiros,
+    limite_de_envios,
 )
-from ferramentas.integracoes import credenciais, oauth
+from ferramentas.integracoes import credenciais, envio_de_email, oauth
+from ferramentas.integracoes.email import smtp_proprio
 from mock.banco import criar_engine
 from mock.consultas import buscar_funcionario
 from mock.falhas import desligar_todas
@@ -98,9 +101,13 @@ def limpar_estado():
     pedidos_em_memoria = __import__(type(pedidos).__module__, fromlist=["PEDIDOS"]).PEDIDOS
     pedidos_em_memoria.clear()
     confirmacoes.limpar()
+    leitura_de_terceiros.esquecer_tudo()
+    limite_de_envios.esquecer_tudo()
     limpar_enviadas()
     credenciais.usar(credenciais.ProvedorEmMemoria())  # nenhuma conta de pessoa fica ligada de um teste para o outro
-    oauth.PEDIDOS_PENDENTES.limpar()
+    oauth.usar_pedidos(oauth.PedidosEmMemoria())
+    envio_de_email.usar(envio_de_email.PreferenciaEmMemoria())
+    smtp_proprio.TENTATIVAS.limpar()
     integracoes.reiniciar()  # disjuntores e saúde: a falha de um teste não pausa a integração no seguinte
 
 

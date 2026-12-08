@@ -10,7 +10,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from ferramentas import confirmacoes
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from seguranca import permissoes as seg
 from seguranca.permissoes import AcessoNegado
 from sqlalchemy import select
@@ -53,6 +53,10 @@ class NovaMensagem(BaseModel):
 
 class Decisao(BaseModel):
     aprovar: bool
+    # E-mail para um endereço digitado: a pessoa marca que conferiu o endereço. Sem isso, a prévia não se confirma.
+    destinatario_conferido: bool = False
+    # Com dado sensível no texto, no lugar da caixa a pessoa digita o endereço do destinatário.
+    endereco_digitado: str | None = Field(default=None, max_length=254)
 
 
 def obter_llm(request: Request):
@@ -243,7 +247,17 @@ def decidir_confirmacao(
             detail=confirmacoes.MENSAGEM_JA_DECIDIDA.get(situacao, MENSAGEM_JA_DECIDIDA),
         )
 
-    resultado = (confirmacoes.confirmar if pedido.aprovar else confirmacoes.cancelar)(confirmacao_id, usuario)
+    if pedido.aprovar:
+        recusa = confirmacoes.conferencia_que_falta(
+            confirmacao_id, usuario, pedido.destinatario_conferido, pedido.endereco_digitado
+        )
+        if recusa:
+            raise HTTPException(422, detail=recusa)
+        resultado = confirmacoes.confirmar(
+            confirmacao_id, usuario, pedido.destinatario_conferido, pedido.endereco_digitado
+        )
+    else:
+        resultado = confirmacoes.cancelar(confirmacao_id, usuario)
     if pedido.aprovar and confirmacoes.confirmacao_para_interface(confirmacao_id, usuario) is not None:
         situacao = confirmacoes.PENDENTE  # falha passageira: nada saiu e a prévia continua na fila
     elif pedido.aprovar:

@@ -7,12 +7,14 @@ import json
 import logging
 import os
 import traceback
+from datetime import timedelta
 
 import pytest
 from ferramentas import catalogo, confirmacoes, integracoes
 from ferramentas.confirmacoes import MENSAGEM_EFEITO_INCERTO, mensagem_nada_saiu
+from ferramentas.integracoes import credenciais
 from ferramentas.integracoes.__main__ import principal
-from ferramentas.integracoes.conector import CredencialRecusada, LimiteDePedidos
+from ferramentas.integracoes.conector import LimiteDePedidos
 from ferramentas.integracoes.slack.conector import CONECTOR as SLACK
 from ferramentas.integracoes.slack.conector import FONTE_REAL as FONTE_SLACK
 from ferramentas.integracoes.slack.conector import FONTE_SIMULADA as SLACK_SIMULADO
@@ -28,13 +30,16 @@ from .apoio_ferramentas import (
 )
 from .apoio_http import porta_que_recusa
 from .apoio_integracoes_externas import (
+    ANA,
     SLACK_TOKEN,
+    TELEGRAM_BOT,
     TELEGRAM_TOKEN,
     ServidorDeApi,
     SlackDeTeste,
     TelegramDeTeste,
     ambiente_do_slack,
     ambiente_do_telegram,
+    ligar_slack,
     resposta_json,
 )
 
@@ -70,6 +75,7 @@ def slack(monkeypatch):
     dados = SlackDeTeste()
     with ServidorDeApi(dados) as servidor:
         _no_ambiente(monkeypatch, ambiente_do_slack(servidor))
+        ligar_slack()  # a conta Slack da Ana está ligada em Conectores
         yield servidor, dados
 
 
@@ -129,9 +135,9 @@ def test_slack_canal_que_recusa_nao_publica_e_nao_pausa(slack, ana, monkeypatch,
 
 @pytest.mark.parametrize(
     ("erro", "falha"),
-    [("invalid_auth", CredencialRecusada()), ("ratelimited", LimiteDePedidos(segundos=30)), ("erro_que_o_slack_inventou", None)],
+    [("ratelimited", LimiteDePedidos(segundos=30)), ("erro_que_o_slack_inventou", None)],
 )
-def test_slack_credencial_limite_e_recusa_desconhecida_dizem_que_nada_saiu(slack, ana, erro, falha):
+def test_slack_limite_e_recusa_desconhecida_dizem_que_nada_saiu(slack, ana, erro, falha):
     _, dados = slack
     confirmacao_id = previa(SLACK_FERRAMENTA, {"canal": "plantao", "texto": "oi"}, ana)["confirmacao_id"]
     dados.recusa_seguinte = erro
@@ -158,13 +164,32 @@ def test_slack_sem_resultado_legivel_pode_ter_publicado(slack, ana, responder):
     assert resultado["mensagem"] == MENSAGEM_EFEITO_INCERTO and len(servidor.pedidos) == 1
 
 
-def test_slack_testar_confere_o_token_e_lista_os_canais(slack):
+def test_slack_token_que_o_slack_revogou_esquece_a_conta_e_manda_conectar_de_novo(slack, ana):
+    _, dados = slack
+    confirmacao_id = previa(SLACK_FERRAMENTA, {"canal": "plantao", "texto": "oi"}, ana)["confirmacao_id"]
+    dados.tokens.clear()  # o Slack respondeu invalid_auth: a pessoa tirou o app do workspace
+    resultado = confirmacoes.confirmar(confirmacao_id, ana)
+    assert resultado["tipo_erro"] == "integracao_indisponivel" and "Conectores" in resultado["mensagem"]
+    assert credenciais.provedor().ler(ANA, "slack") is None
+    semana = catalogo.executar(SLACK_FERRAMENTA, {"canal": "plantao", "texto": "oi"}, ana, AGENTE)
+    assert semana["tipo_erro"] == "integracao_indisponivel" and "Conectores" in semana["mensagem"]  # nem a prévia sai
+
+
+def test_slack_sem_conta_ligada_nem_monta_a_previa(slack, ana):
+    servidor, _ = slack
+    credenciais.provedor().apagar(ANA, "slack")
+    resposta = catalogo.executar(SLACK_FERRAMENTA, {"canal": "plantao", "texto": "oi"}, ana, AGENTE)
+    assert resposta["tipo_erro"] == "integracao_indisponivel"
+    assert "conectar a conta em Conectores" in resposta["mensagem"] and servidor.pedidos == []
+
+
+def test_slack_testar_confere_o_app_sem_nenhuma_conta_e_lista_os_canais(slack):
+    credenciais.provedor().apagar(ANA, "slack")
     linhas = []
     principal(["testar", "slack"], ambiente={**os.environ, "MODO_TERMINAL": "1"}, escrever=linhas.append)
-    assert "#financeiro: ok." in linhas[0] and "#plantao: ok." in linhas[0]
-    assert "#arquivado: existe, mas o bot não está nele" in linhas[0]
+    assert "aceitou o app" in linhas[0] and "Canais liberados: arquivado, financeiro, plantao." in linhas[0]
     with pytest.raises(SystemExit) as erro:
-        principal(["testar", "slack"], ambiente={**os.environ, "SLACK_TOKEN": "xoxb-0000000000-errado", "MODO_TERMINAL": "1"})
+        principal(["testar", "slack"], ambiente={**os.environ, "SLACK_CLIENT_SECRET": "segredoslackerrado", "MODO_TERMINAL": "1"})
     assert "recusou a credencial" in str(erro.value)
 
 
@@ -219,13 +244,13 @@ def test_token_do_telegram_nunca_aparece_em_log_erro_estado_nem_traceback(telegr
             monkeypatch.setenv("TELEGRAM_URL", url)
             resultado = confirmacoes.confirmar(confirmacao_id, ana)
             try:
-                TELEGRAM.enviar("coordenacao", "oi")
+                TELEGRAM.enviar(ANA, "coordenacao", "oi")
             except Exception as erro:  # noqa: BLE001
                 excecoes.append(erro)
     else:
         resultado = confirmacoes.confirmar(confirmacao_id, ana)
         try:
-            TELEGRAM.enviar("coordenacao", "oi")
+            TELEGRAM.enviar(ANA, "coordenacao", "oi")
         except Exception as erro:  # noqa: BLE001
             excecoes.append(erro)
     assert resultado["status"] == "erro"
@@ -248,7 +273,9 @@ def test_telegram_testar_diz_o_nome_do_bot(telegram):
 @pytest.mark.parametrize(
     ("variavel", "valor"),
     [
-        ("SLACK_TOKEN", "xoxp-token-de-pessoa-0000"),
+        ("SLACK_CLIENT_ID", "id-que-nao-e-do-slack"),
+        ("SLACK_CLIENT_SECRET", "curto"),
+        ("SLACK_REDIRECT_URI", "ftp://plataforma.example/retorno"),
         ("SLACK_CANAIS", "C0123ABCD"),
         ("SLACK_CANAIS", "Financeiro:C0123ABCD"),
         ("SLACK_CANAIS", "fin:C0123ABCD,fin:C0456EFGH"),
@@ -272,6 +299,15 @@ def test_telegram_configuracao_errada_some_do_modelo(telegram, ana, monkeypatch,
     monkeypatch.setenv(variavel, valor)
     assert TELEGRAM.saude() == "configuracao_invalida"
     assert TELEGRAM_FERRAMENTA not in catalogo.ferramentas_liberadas(ana, AGENTE)
+
+
+def test_sem_grupos_liberados_o_telegram_precisa_do_usuario_do_bot(telegram, monkeypatch):
+    monkeypatch.setenv("TELEGRAM_CHATS", "")
+    monkeypatch.setenv("TELEGRAM_BOT_USUARIO", "bot com espaço")
+    assert TELEGRAM.saude() == "configuracao_invalida"
+    assert TELEGRAM.problema_de_configuracao().startswith("TELEGRAM_BOT_USUARIO")
+    monkeypatch.setenv("TELEGRAM_BOT_USUARIO", "@" + TELEGRAM_BOT)
+    assert TELEGRAM.configurado() and TELEGRAM.apelidos() == ["eu"]  # só o chat da própria pessoa
 
 
 def test_sem_token_os_dois_ficam_desligados(ana):
@@ -307,7 +343,80 @@ def test_auditor_e_admin_nao_mandam_mensagem(slack, telegram, engine):
 
 def test_modo_simulado_sem_lista_usa_destinos_de_exemplo(ana, monkeypatch):
     _no_ambiente(monkeypatch, {"SLACK_MODO": "simulado", "TELEGRAM_MODO": "simulado"})
-    assert SLACK.apelidos() == ["financeiro", "plantao"] and TELEGRAM.apelidos() == ["plantao"]
+    assert SLACK.apelidos() == ["financeiro", "plantao"] and TELEGRAM.apelidos() == ["eu", "plantao"]
     assert previa(TELEGRAM_FERRAMENTA, {"chat": "plantao", "texto": "teste"}, ana)["situacao"] == "aguardando_confirmacao"
     monkeypatch.setenv("SLACK_MODO", "real")  # no real, sem lista nada é liberado
     assert SLACK.configurado() is False
+
+
+# --- Telegram: o chat de cada pessoa ("eu") -----------------------------------------------------------------
+
+
+def _codigo_do_link(vinculo):
+    return vinculo.link.split("?start=")[1]
+
+
+def test_vincular_gera_o_link_do_bot_com_codigo_que_vale_dez_minutos(telegram):
+    antes = credenciais.agora()
+    vinculo = TELEGRAM.vincular(ANA)
+    assert vinculo.link.startswith(f"https://t.me/{TELEGRAM_BOT}?start=") and len(_codigo_do_link(vinculo)) >= 40
+    assert timedelta(minutes=9, seconds=59) < vinculo.expira_em - antes <= timedelta(minutes=10, seconds=1)
+    assert TELEGRAM.chat_vinculado(ANA) is None
+
+
+def test_conferir_acha_o_start_da_pessoa_e_guarda_o_chat_dela(telegram):
+    _, dados = telegram
+    codigo = _codigo_do_link(TELEGRAM.vincular(ANA))
+    assert TELEGRAM.conferir(ANA) is False  # a pessoa ainda não abriu o link
+    dados.pessoa_escreve(f"/start {codigo}", chat_id=555000111)
+    assert TELEGRAM.conferir(ANA) is True
+    assert TELEGRAM.chat_vinculado(ANA) == "555000111"
+    assert credenciais.provedor().ler(ANA, "telegram").conta == "Ana"
+
+
+def test_codigo_de_outra_pessoa_grupo_vencido_e_reusado_nao_vinculam(telegram):
+    _, dados = telegram
+    codigo_da_ana = _codigo_do_link(TELEGRAM.vincular(ANA))
+    dados.pessoa_escreve(f"/start {codigo_da_ana}", chat_id=-100777, tipo="group")  # grupo: não é o chat privado dela
+    assert TELEGRAM.conferir(ANA) is False
+    assert TELEGRAM.conferir("F0002") is False  # o código é da Ana: outra pessoa não o usa
+    dados.mensagens_do_bot.clear()
+    dados.pessoa_escreve(f"/start {codigo_da_ana}", chat_id=555000111)
+    assert TELEGRAM.conferir("F0002") is False and TELEGRAM.chat_vinculado("F0002") is None
+    assert TELEGRAM.conferir(ANA) is True  # o código da Ana continuou valendo (ninguém o queimou)
+    credenciais.provedor().apagar(ANA, "telegram")
+    assert TELEGRAM.conferir(ANA) is False  # uso único: reenviar o mesmo /start não vincula de novo
+
+
+def test_codigo_vencido_nao_vincula(telegram, monkeypatch):
+    _, dados = telegram
+    codigo = _codigo_do_link(TELEGRAM.vincular(ANA))
+    dados.pessoa_escreve(f"/start {codigo}")
+    depois = credenciais.agora() + timedelta(minutes=11)
+    monkeypatch.setattr(credenciais, "agora", lambda: depois)
+    assert TELEGRAM.conferir(ANA) is False and TELEGRAM.chat_vinculado(ANA) is None
+
+
+def test_aviso_para_eu_vai_ao_chat_vinculado_da_propria_pessoa(telegram, ana):
+    _, dados = telegram
+    codigo = _codigo_do_link(TELEGRAM.vincular(ANA))
+    dados.pessoa_escreve(f"/start {codigo}", chat_id=555000111)
+    TELEGRAM.conferir(ANA)
+    preparada = previa(TELEGRAM_FERRAMENTA, {"chat": "eu", "texto": "Seu relatório saiu"}, ana)
+    assert preparada["chat"] == "eu (o seu chat com o bot)"
+    resultado = confirmacoes.confirmar(preparada["confirmacao_id"], ana)
+    assert resultado["status"] == "ok"
+    assert dados.enviadas[-1]["chat_id"] == "555000111"
+
+
+def test_aviso_para_eu_sem_vinculo_nem_monta_a_previa(telegram, ana):
+    resposta = catalogo.executar(TELEGRAM_FERRAMENTA, {"chat": "eu", "texto": "oi"}, ana, AGENTE)
+    assert resposta["tipo_erro"] == "integracao_indisponivel" and "Conectores" in resposta["mensagem"]
+    assert telegram[1].enviadas == []
+
+
+def test_vincular_exige_o_telegram_ligado_e_o_bot_conhecido(telegram, monkeypatch):
+    monkeypatch.setenv("TELEGRAM_BOT_USUARIO", "")
+    monkeypatch.setenv("TELEGRAM_CHATS", "")
+    with pytest.raises(ConnectionError):
+        TELEGRAM.vincular(ANA)

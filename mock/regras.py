@@ -60,6 +60,7 @@ CATEGORIAS_DADO = (
     "comunicacao_interna",  # mensagem num canal interno da lista permitida (Slack ou Telegram)
     "agenda_pessoal",  # eventos da agenda do próprio funcionário (Google Calendar ou Outlook)
     "documento_de_trabalho",  # planilhas, documentos e anexos do próprio funcionário (Google, Microsoft e anexos do chat)
+    "caixa_pessoal",  # e-mails da caixa de entrada do próprio funcionário (Gmail, só com a permissão dele)
 )
 
 # Categorias que não são dado de lojista: CEP público, pedido de ferramenta ausente, artigo público de ajuda
@@ -70,11 +71,11 @@ CATEGORIAS_COMUNS = frozenset({"endereco_publico", "pedido_plataforma", "base_co
 CATEGORIAS_DE_QUEM_TEM_AREA = frozenset({"indicador_agregado", "metadado"})
 # Trabalho interno do funcionário com os colegas: chamados internos (Jira), avisos em canais internos (Slack e
 # Telegram) e, no bloco E2, a agenda, as planilhas, os documentos e os anexos da PRÓPRIA conta dele (Google,
-# Microsoft e anexos do chat). Vale para todo cargo que tem área; o destino é sempre um projeto, canal ou chat da
-# lista do .env, e o que sai de dado de lojista passa pela máscara (decisões E1 e G1, SEM FONTE para a lista
-# exata; ver docs/decisoes.md).
+# Microsoft e anexos do chat); a caixa de entrada do Gmail entra na decisão K27, só lida se a pessoa permitir. Vale
+# para todo cargo que tem área; o destino é sempre um projeto, canal ou chat da lista do .env, e o que sai de dado de
+# lojista passa pela máscara (decisões E1, G1 e K27, SEM FONTE para a lista exata; ver docs/decisoes.md).
 CATEGORIAS_DE_TRABALHO_INTERNO = frozenset(
-    {"chamado_interno", "comunicacao_interna", "agenda_pessoal", "documento_de_trabalho"}
+    {"chamado_interno", "comunicacao_interna", "agenda_pessoal", "documento_de_trabalho", "caixa_pessoal"}
 )
 
 # Nomes grossos que as fichas das ferramentas ainda planejadas usam. Nenhum cargo os permite, então

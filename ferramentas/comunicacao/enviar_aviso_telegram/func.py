@@ -3,12 +3,14 @@
 from ferramentas.base import ErroFerramenta
 from ferramentas.confirmacoes import FerramentaComConfirmacao
 from ferramentas.integracoes.conector import DestinoNaoPermitido
-from ferramentas.integracoes.telegram.conector import CONECTOR as TELEGRAM
 from ferramentas.integracoes.telegram.conector import (
+    APELIDO_DO_PROPRIO_CHAT,
     FONTE_REAL,
     FONTE_SIMULADA,
+    MENSAGEM_SEM_VINCULO,
     TAMANHO_MAXIMO_DO_TEXTO,
 )
+from ferramentas.integracoes.telegram.conector import CONECTOR as TELEGRAM
 from ferramentas.mensagens_internas import (
     assinado,
     com_rotulo,
@@ -47,6 +49,8 @@ class EnviarAvisoTelegram(FerramentaComConfirmacao):
     def montar(self, argumentos, usuario):
         exigir_integracao(TELEGRAM)
         chat = escolher_da_lista(argumentos["chat"], TELEGRAM.apelidos(), "Chat")
+        if chat == APELIDO_DO_PROPRIO_CHAT and not TELEGRAM.vinculado(usuario.id_usuario):
+            raise ErroFerramenta("integracao_indisponivel", MENSAGEM_SEM_VINCULO)
         texto = assinado(texto_mascarado(argumentos["texto"], "O texto"), usuario)
         conteudo = {"chat": chat, "texto": texto}
         previa = {"chat": com_rotulo(chat, TELEGRAM.rotulos()), "texto": texto}
@@ -55,7 +59,7 @@ class EnviarAvisoTelegram(FerramentaComConfirmacao):
     def efetivar(self, conteudo, usuario):
         fonte = _fonte()
         try:
-            TELEGRAM.enviar(conteudo["chat"], conteudo["texto"])
+            TELEGRAM.enviar(usuario.id_usuario, conteudo["chat"], conteudo["texto"])
         except DestinoNaoPermitido:  # o chat saiu da lista do .env depois da prévia
             raise ErroFerramenta("parametro_invalido", "Esse chat não está mais liberado. Nada foi enviado.") from None
         return {"chat": conteudo["chat"], "fonte": fonte}

@@ -21,7 +21,10 @@ from .apoio_ferramentas import (
 CAMPOS_DA_FERRAMENTA = [
     "nome", "area", "descricao", "acesso", "sensibilidade", "status", "integracoes", "liberada", "motivo",
 ]
-CAMPOS_DA_CONFIRMACAO = ["id", "ferramenta", "titulo", "campos", "situacao", "expira_em", "aviso"]
+CAMPOS_DA_CONFIRMACAO = [
+    "id", "ferramenta", "titulo", "campos", "situacao", "expira_em", "aviso", "destinatario_externo",
+    "exige_endereco_digitado",
+]
 ENVIAR = "enviar_email"
 AGENTE = (ENVIAR,)
 PEDIDO = {"id_cliente": "M00001", "assunto": "Liquidação de 14/10", "corpo": "Olá, a liquidação falhou."}
@@ -134,7 +137,7 @@ def test_descricao_sem_marcador_e_a_planejada_mostra_a_frase_sugerida(mundo, com
         assert ficha["descricao"] == "" or ficha["descricao"].endswith("."), ficha["nome"]
     assert por_nome["consultar_endereco_cep"]["descricao"] == "Mostra a rua, o bairro e a cidade de um CEP."
     assert por_nome[ENVIAR]["descricao"] == (
-        "Prepara um e-mail para um contato do lojista; ele só sai depois que você confirma."
+        "Prepara um e-mail para um contato do lojista, um colega ou um endereço digitado; ele só sai depois que você confirma."
     )
     assert por_nome[PLANEJADA]["descricao"] == "Lê um intervalo de uma planilha."
 
@@ -146,7 +149,7 @@ def test_status_efetivo_planejada_ativa_e_ativa_com_integracao_desligada(mundo, 
     assert por_nome["abrir_chamado_jira"]["status"] == "inativa"  # ativa, mas a suíte deixa o Jira desligado
     assert por_nome["consultar_cliente"]["status"] == "ativa"
     assert por_nome[ENVIAR]["status"] == "ativa"  # a suíte liga o SMTP local
-    assert por_nome[ENVIAR]["integracoes"] == ["email"]
+    assert por_nome[ENVIAR]["integracoes"] == ["email", "google_workspace", "microsoft_365"]
     monkeypatch.delenv("EMAIL_SMTP_HOST")
     monkeypatch.setenv("APIS_PUBLICAS_MODO", "desligado")
     por_nome = {f["nome"]: f for f in catalogo.listar_fichas(ana)}
@@ -174,9 +177,10 @@ def test_confirmacao_da_execucao_tem_os_campos_do_contrato_e_a_previa_mascarada(
     assert (confirmacao["id"], confirmacao["ferramenta"], confirmacao["titulo"], confirmacao["situacao"]) == (
         confirmacao_id, ENVIAR, "Enviar e-mail", "pendente",
     )
-    assert [c["rotulo"] for c in confirmacao["campos"]] == ["Para", "Assunto", "Mensagem"]
+    assert [c["rotulo"] for c in confirmacao["campos"]] == ["Para", "Enviado por", "Assunto", "Mensagem"]
     assert all(list(c) == ["rotulo", "valor"] and isinstance(c["valor"], str) for c in confirmacao["campos"])
-    para, assunto, mensagem = (c["valor"] for c in confirmacao["campos"])
+    para, enviado_por, assunto, mensagem = (c["valor"] for c in confirmacao["campos"])
+    assert enviado_por == "Conta da plataforma"
     assert (assunto, mensagem) == (PEDIDO["assunto"], PEDIDO["corpo"])
     contatos, _ = dados_sinteticos.buscar_contatos("M00001")
     email_em_claro = next(c["email"] for c in contatos if c["papel"] == "financeiro")
@@ -220,8 +224,11 @@ def test_rotulos_cobrem_todo_campo_da_previa(mundo):
     """Campo da prévia sem rótulo some do cartão: a pessoa confirmaria sem ver."""
     ana = pessoa(mundo, "atendente_n1")
     resposta = catalogo.executar(ENVIAR, PEDIDO, ana, AGENTE, {"execucao_id": "ex-1"})
-    campos_da_previa = set(resposta["dados"]) - {"confirmacao_id", "situacao", "expira_em"}
-    assert campos_da_previa == set(catalogo.carregar()[ENVIAR].rotulos_da_previa)
+    # O `aviso` tem lugar próprio no cartão (acima dos campos), por isso não precisa de rótulo.
+    campos_da_previa = set(resposta["dados"]) - {"confirmacao_id", "situacao", "expira_em", "aviso"}
+    rotulos = set(catalogo.carregar()[ENVIAR].rotulos_da_previa)
+    assert campos_da_previa == {"para", "assunto", "corpo"}  # `enviado_por` é só da interface; o modelo não o recebe
+    assert campos_da_previa <= rotulos
 
 
 def test_expira_em_sai_no_horario_de_brasilia(mundo):

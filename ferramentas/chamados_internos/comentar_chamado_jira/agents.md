@@ -24,13 +24,16 @@ Em `dados`: `confirmacao_id`, `situacao` (`aguardando_confirmacao`), `expira_em`
 chamado, para conferir) e `texto` como será gravado (dado pessoal sai mascarado).
 
 Erros possíveis: `parametro_invalido` (chave fora do formato ou de projeto não liberado, texto vazio ou longo
-demais), `nao_encontrado` (o chamado não existe ou a conta não o vê) e `integracao_indisponivel`.
+demais), `nao_encontrado` (o chamado não existe ou a conta Jira do funcionário não o vê) e `integracao_indisponivel`
+(inclui o funcionário sem a conta Jira conectada em Conectores ou sem a permissão de escrita: nem a prévia sai, repasse
+a orientação).
 
 ## Para quem mantém
 
 - Área: `chamados_internos`. Acesso: escrita em duas fases, listada em `governanca.ESCRITA_COM_CONFIRMACAO`.
   Categoria `chamado_interno`.
-- Fase 1 lê o chamado (para a prévia mostrar o resumo); fase 2 grava pelo `POST /rest/api/3/issue/{chave}/comment`
-  (corpo em ADF). Projeto conferido de novo na hora de gravar.
+- Fase 1 lê o chamado com a conta Jira de quem pediu (para a prévia mostrar o resumo); fase 2 grava com a conta de
+  quem confirmou, pelo `POST /rest/api/3/issue/{chave}/comment` (corpo em ADF), então o comentário fica no nome dele.
+  Projeto conferido de novo na hora de gravar. `montar` exige a conta ligada (`mensagens_internas.exigir_conta`).
 - LGPD: o texto passa pela máscara de texto livre antes da prévia, e é esse texto que sai.
 - Situação: ativa. Modo simulado: comentário em memória, com o aviso em `fonte`.

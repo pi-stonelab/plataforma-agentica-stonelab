@@ -63,6 +63,12 @@ export const formatar = {
     const d = new Date(iso);
     return d.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
   },
+  data(iso) {
+    return iso ? new Date(iso).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" }) : "";
+  },
+  hora(iso) {
+    return iso ? new Date(iso).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "";
+  },
   dia(iso) {
     const d = new Date(`${iso}T12:00:00`);
     return d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });

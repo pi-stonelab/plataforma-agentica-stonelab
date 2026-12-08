@@ -5,9 +5,9 @@
 import errno
 import io
 import json
-import sys
 import os
 import stat
+import sys
 import threading
 import zipfile
 from datetime import timedelta

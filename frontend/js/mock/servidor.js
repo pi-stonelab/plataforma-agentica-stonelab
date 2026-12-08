@@ -9,6 +9,7 @@ import { USUARIOS, AGENTES, SENHA_DEMO, LIMITE_MES, GASTO_INICIAL, ALERTAS_INICI
 import { pode, acoesPermitidas, relacao, usuarioCamada2, catalogoPara } from "./permissoes.js";
 import { turno, confirmar } from "./motor.js";
 import { novoRascunho, aplicarRespostas, aplicarAjuste, editarFicha } from "./onboarding.js";
+import * as conectores from "./conectores.js";
 
 const CHAVE_DB = "stonelab.mock.db.v1";
 const DIA_MS = 86400000;
@@ -101,6 +102,7 @@ function carregar() {
     uso: [],
     alertas: structuredClone(ALERTAS_INICIAIS),
   };
+  db.conectores ||= {};
   db.historico = gerarHistorico();
   if (!guardado) semearConversas();
   salvar();
@@ -133,7 +135,7 @@ function semearConversas() {
     textos.forEach((texto, i) => {
       const quando = new Date(inicio + i * 60000).toISOString();
       conversa.mensagens.push({ id: novoId("m"), autor: "usuario", texto, criada_em: quando });
-      const r = turno({ texto, usuario, u2: usuarioCamada2(usuario), ferramentasDoAgente: agente.ferramentas, pendente });
+      const r = turno({ texto, usuario, u2: usuarioCamada2(usuario), ferramentasDoAgente: agente.ferramentas, pendente, enviadoPor: enviadoPorDe(usuario) });
       pendente = r.pendente;
       conversa.mensagens.push({ id: novoId("m"), autor: "agente", texto: r.resposta, tipo: r.tipo, trajetoria: r.trajetoria, uso: r.uso, confirmacao: r.confirmacao, criada_em: new Date(inicio + i * 60000 + 9000).toISOString() });
     });
@@ -170,6 +172,10 @@ function me(usuario) {
     uso_mes: { gasto: gastoMes(usuario.id), limite: LIMITE_MES[usuario.perfil] },
   };
 }
+
+/** Os conectores da pessoa (criados na primeira vez que ela os usa). */
+const conectoresDe = (usuario) => (db.conectores[usuario.id] ||= conectores.estadoInicial(usuario));
+const enviadoPorDe = (usuario) => conectores.enviadoPor(usuario, conectoresDe(usuario));
 
 const nomeDe = (id) => USUARIOS.find((u) => u.id === id)?.nome ?? "—";
 
@@ -376,6 +382,11 @@ function alertas(usuario) {
 }
 
 // ---------- roteador ----------
+const MENSAGEM_CONFERIR_DESTINATARIO =
+  "Este e-mail vai para um endereço digitado, que não é de um cliente nem de um funcionário. Confira o endereço e confirme de novo marcando que conferiu. A prévia continua valendo.";
+const MENSAGEM_DIGITAR_ENDERECO =
+  "O endereço digitado não é o do destinatário da prévia. Digite o endereço exatamente como aparece no campo \"Para\" e confirme de novo. A prévia continua valendo.";
+
 const ROTAS = [];
 const rota = (metodo, padrao, funcao) => ROTAS.push({ metodo, padrao: new RegExp(`^${padrao.replace(/:(\w+)/g, "(?<$1>[^/]+)")}$`), funcao });
 
@@ -424,6 +435,12 @@ rota("POST", "/conversas/:id/confirmacoes/:cid", ({ usuario, p, corpo }) => {
   if (!msg) throw new ErroApi(404, "Confirmação não encontrada.");
   if (msg.confirmacao.situacao !== "pendente") throw new ErroApi(409, "Esta ação já foi confirmada ou cancelada.");
   const aprovar = corpo?.aprovar === true;
+  if (aprovar && msg.confirmacao.exige_endereco_digitado) {
+    const digitado = typeof corpo?.endereco_digitado === "string" ? corpo.endereco_digitado.trim().toLowerCase() : null;
+    if (digitado !== msg.confirmacao.argumentos.destinatario.toLowerCase()) throw new ErroApi(422, MENSAGEM_DIGITAR_ENDERECO);
+  } else if (aprovar && msg.confirmacao.destinatario_externo && corpo?.destinatario_conferido !== true) {
+    throw new ErroApi(422, MENSAGEM_CONFERIR_DESTINATARIO);
+  }
   msg.confirmacao.situacao = aprovar ? "aprovada" : "cancelada";
   const r = confirmar({ confirmacao: msg.confirmacao, aprovar, u2: usuarioCamada2(usuario) });
   const resposta = { id: novoId("m"), autor: "agente", texto: r.resposta, tipo: r.tipo, trajetoria: r.trajetoria, uso: r.uso, confirmacao: null, criada_em: agora() };
@@ -433,6 +450,22 @@ rota("POST", "/conversas/:id/confirmacoes/:cid", ({ usuario, p, corpo }) => {
   salvar();
   return { id: resposta.id, resposta: r.resposta, tipo: r.tipo, trajetoria: r.trajetoria, uso: r.uso, confirmacao: null, criada_em: resposta.criada_em };
 });
+
+// ----- conectores -----
+/** Roda uma ação de conectores sobre o estado da pessoa e grava o resultado. */
+const comConectores = (acao) => ({ usuario, corpo, p, q }) => {
+  const resultado = acao(usuario, conectoresDe(usuario), { corpo, p, q });
+  salvar();
+  return resultado;
+};
+
+rota("GET", "/conectores", comConectores((usuario, pessoa) => conectores.listar(usuario, pessoa)));
+rota("GET", "/conectores/:nome/autorizar", comConectores((usuario, pessoa, { p, q }) => conectores.autorizar(usuario, pessoa, p.nome, { escrita: q.get("escrita") === "true", leituraDeEmails: q.get("leitura_de_emails") === "true" })));
+rota("DELETE", "/conectores/:nome", comConectores((usuario, pessoa, { p }) => conectores.desconectar(usuario, pessoa, p.nome)));
+rota("POST", "/conectores/smtp", comConectores((usuario, pessoa, { corpo }) => conectores.configurarSmtp(usuario, pessoa, corpo)));
+rota("PUT", "/conectores/preferencias", comConectores((usuario, pessoa, { corpo }) => conectores.definirEnvio(usuario, pessoa, corpo?.envio_de_email)));
+rota("POST", "/conectores/telegram/vincular", comConectores((usuario, pessoa) => conectores.vincularTelegram(usuario, pessoa)));
+rota("POST", "/conectores/telegram/conferir", comConectores((usuario, pessoa) => conectores.conferirTelegram(usuario, pessoa)));
 
 // ----- criação guiada -----
 function buscarRascunho(id, usuario) {
@@ -551,7 +584,7 @@ export async function enviarMensagemComPassos(conversaId, texto, token, aoPasso)
   conversa.titulo ||= limpo.slice(0, 60);
   salvar();
 
-  const r = turno({ texto: limpo, usuario, u2: usuarioCamada2(usuario), ferramentasDoAgente: agente.ferramentas, pendente: conversa.pendente });
+  const r = turno({ texto: limpo, usuario, u2: usuarioCamada2(usuario), ferramentasDoAgente: agente.ferramentas, pendente: conversa.pendente, enviadoPor: enviadoPorDe(usuario) });
   for (const passo of r.trajetoria) {
     await esperar(passo.acao === "USAR" ? 750 : 380);
     aoPasso?.(structuredClone(passo));

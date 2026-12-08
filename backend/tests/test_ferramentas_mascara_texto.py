@@ -322,3 +322,23 @@ def test_cpf_escrito_como_telefone_mostra_no_maximo_seis_digitos():
     saida = livre("(52) 99822-4700")
     assert saida == "(52) *****-4700"
     assert sum(c.isdigit() for c in saida) == 6
+
+
+# --- contagem do que a máscara de texto escondeu (aviso da prévia de e-mail) ----------------------------------------
+
+
+def test_contar_mascarados_separa_por_tipo_e_ignora_asterisco_de_formatacao():
+    original = (
+        "CPF 123.456.789-09, cartão 4111 1111 1111 1111, tel (21) 99999-8888, a@b.example, "
+        "doc 123456789012 e ***negrito***"
+    )
+    mascarado = mascara.mascarar_valor("texto_externo", original)
+    assert mascara.contar_mascarados(mascarado) == {
+        "cpf": 1, "cartao": 1, "telefone": 1, "email": 1, "numero": 1,
+    }
+
+
+def test_contar_mascarados_soma_repeticoes_e_devolve_vazio_sem_dado():
+    dois_cpfs = mascara.mascarar_valor("texto_externo", "123.456.789-09 e 111.444.777-00")
+    assert mascara.contar_mascarados(dois_cpfs) == {"cpf": 2}
+    assert mascara.contar_mascarados("Olá, a liquidação falhou.") == {}

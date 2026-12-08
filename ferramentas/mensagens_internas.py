@@ -12,6 +12,7 @@
 from ferramentas import dados_sinteticos, email_smtp
 from ferramentas.base import ErroFerramenta
 from ferramentas.integracoes.conector import sem_acento
+from ferramentas.integracoes.credenciais import ContaNaoLigada
 from ferramentas.mascara import mascarar_valor
 
 TEXTO_QUE_SAI = "texto_externo"
@@ -74,3 +75,11 @@ def exigir_integracao(conector):
     """Integração desligada ou mal configurada: nem a prévia é montada (ela nunca poderia sair)."""
     if not conector.configurado():
         raise ErroFerramenta("integracao_indisponivel", conector.aviso_desligada())
+
+
+def exigir_conta(conector, usuario):
+    """Integração em que a mensagem sai com a conta da pessoa (Slack, Jira): sem a conta ligada em Conectores, nem a
+    prévia é montada."""
+    exigir_integracao(conector)
+    if not conector.conta_ligada(usuario.id_usuario):
+        raise ContaNaoLigada(conector.rotulo)

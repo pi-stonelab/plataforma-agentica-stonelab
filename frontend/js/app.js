@@ -9,6 +9,8 @@
 //   #/criar                     criação guiada de agentes
 //   #/criar/<rascunhoId>        continua um rascunho
 //   #/monitoramento             custos, desempenho e alertas
+//   #/conectores                contas externas de cada pessoa e integrações da plataforma
+//   #/conectores?conectado=<conta> ou ?erro=<código>   volta do login no serviço (o back-end redireciona para cá)
 
 import { api, quandoSessaoExpirar, ErroApi } from "./api.js";
 import { CONFIG } from "./config.js";
@@ -20,6 +22,7 @@ import { telaPainel } from "./telas/painel.js";
 import { telaChat } from "./telas/chat.js";
 import { telaCriacao } from "./telas/criacao.js";
 import { telaMonitoramento } from "./telas/monitoramento.js";
+import { telaConectores } from "./telas/conectores.js";
 
 const raiz = document.getElementById("app");
 let limparTelaAnterior = null;
@@ -29,9 +32,10 @@ const NAVEGACAO = [
   { rota: "chat", rotulo: "Chat", icone: "chat" },
   { rota: "criar", rotulo: "Criar agente", icone: "criar", esconder: (u) => u.perfil === "GestorDeAcessos" },
   { rota: "monitoramento", rotulo: "Monitoramento", icone: "monitor", esconder: (u) => u.perfil === "GestorDeAcessos" },
+  { rota: "conectores", rotulo: "Conectores", icone: "conectores", esconder: (u) => u.perfil === "GestorDeAcessos" },
 ];
 
-const TELAS = { painel: telaPainel, chat: telaChat, criar: telaCriacao, monitoramento: telaMonitoramento };
+const TELAS = { painel: telaPainel, chat: telaChat, criar: telaCriacao, monitoramento: telaMonitoramento, conectores: telaConectores };
 
 export function ir(rota) {
   if (location.hash === `#/${rota}`) roteador();
@@ -119,7 +123,9 @@ async function roteador() {
   limparTelaAnterior?.();
   limparTelaAnterior = null;
 
-  const [rota = "painel", ...resto] = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
+  const [caminho, busca = ""] = location.hash.replace(/^#\/?/, "").split("?");
+  const [rota = "painel", ...resto] = caminho.split("/").filter(Boolean);
+  const consulta = new URLSearchParams(busca);
 
   if (!sessao.token) {
     limpar(raiz).append(telaLogin({ aoEntrar: () => ir("painel") }));
@@ -150,7 +156,7 @@ async function roteador() {
   principal.append(h("div", { id: "faixa-gasto" }));
   desenharFaixaGasto();
 
-  const tela = TELAS[rota]({ usuario, parametros: resto, ir, atualizarUsuario });
+  const tela = TELAS[rota]({ usuario, parametros: resto, consulta, ir, atualizarUsuario });
   principal.append(tela.elemento ?? tela);
   limparTelaAnterior = tela.limpar ?? null;
   document.title = `${item?.rotulo ?? "Stonelab"} · Stonelab`;

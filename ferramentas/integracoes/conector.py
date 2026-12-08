@@ -239,9 +239,8 @@ class Conector:
     variavel_que_liga = ""
     variaveis = ()  # nomes das variáveis do .env que o conector lê (nunca os valores)
     servicos = ("",)  # cada serviço tem o próprio disjuntor: uma API fora do ar não pausa a outra
-    # `plataforma`: uma credencial do .env para todos. `pessoa`: cada funcionário liga a própria conta (OAuth).
-    # [A FAZER (Marcelo e Isabel, back-end, Sprint 3): guardar e renovar o token OAuth de cada pessoa e
-    # entregar ao conector junto com o `Usuario`; a tela de conectores (front) dispara o login de cada uma]
+    # `plataforma`: uma credencial do .env para todos. `pessoa`: cada funcionário liga a própria conta em Conectores
+    # (OAuth; o token fica cifrado no banco, `backend/app/credenciais_banco.py`, e o conector o recebe pelo `id_usuario`).
     credencial = "plataforma"
     mensagem_desligada = ""  # o que o agente ouve quando a integração está desligada; vazio usa a padrão
     como_ligar = ""  # o que fazer no .env para ligar (só o terminal mostra)

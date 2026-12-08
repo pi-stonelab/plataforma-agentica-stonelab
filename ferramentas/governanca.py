@@ -36,9 +36,13 @@ ESCRITA_SEM_CONFIRMACAO = ("solicitar_ferramenta_ausente", "entregar_arquivo")
 ESCRITA_COM_CONFIRMACAO = (
     "enviar_email",
     "enviar_mensagem_slack",
+    "reagir_mensagem_slack",
+    "criar_canal_slack",
     "enviar_aviso_telegram",
     "abrir_chamado_jira",
     "comentar_chamado_jira",
+    "atribuir_chamado_jira",
+    "mudar_situacao_chamado_jira",
     "abrir_chamado",
     "adicionar_nota_chamado",
     "atualizar_situacao_chamado",

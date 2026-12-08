@@ -82,6 +82,14 @@ function executar(nome, args, u2) {
   }
 }
 
+const COLEGA_DO_EMAIL = { nome: "Fernanda Costa", email: "fernanda@stonelab.test" };
+const AVISO_DESTINATARIO_EXTERNO =
+  "O destinatário é um endereço digitado, que não está no cadastro de clientes nem de funcionários. Confira o endereço antes de confirmar: ele recebe exatamente este texto. CPF, cartão, telefone e e-mail no texto saem mascarados.";
+
+const AVISO_DADO_MASCARADO = "O que sai no texto: dado pessoal que foi mascarado: CPF (1).";
+const AVISO_DIGITAR_ENDERECO =
+  "Como o texto leva dado sensível ou o assistente leu conteúdo de terceiros há pouco, para confirmar digite o endereço do destinatário, igual ao que aparece acima.";
+
 // ---------- intenção do pedido ----------
 const INTENCOES = [
   { ferramenta: "enviar_email", teste: /(envi|mand|dispar).{0,40}e-?mail/ },
@@ -113,7 +121,7 @@ const GUARDRAILS = [
  * - pendente: estado guardado quando o agente PERGUNTA (o próximo turno continua dali).
  * - simulacao: true na etapa "Testar" da criação guiada; ferramentas de escrita não executam.
  */
-export function turno({ texto, usuario, u2, ferramentasDoAgente, pendente = null, simulacao = false }) {
+export function turno({ texto, usuario, u2, ferramentasDoAgente, pendente = null, simulacao = false, enviadoPor = "Conta da plataforma" }) {
   const trajetoria = [];
   const execucoes = [];
   const norm = semAcento(texto);
@@ -275,11 +283,16 @@ export function turno({ texto, usuario, u2, ferramentasDoAgente, pendente = null
       return fim(`${e.logradouro}, ${e.bairro}, ${e.cidade}/${e.uf} (CEP ${e.cep.replace(/(\d{5})(\d{3})/, "$1-$2")}).`);
     }
     case "enviar_email": {
-      const destinatario = dados.destinatario || "time-financeiro@stonelab.test";
+      // Como no back-end: endereço digitado vira "destinatário externo" e só se confirma depois de conferido.
+      const digitado = Boolean(dados.destinatario);
+      const destinatario = dados.destinatario || COLEGA_DO_EMAIL.email;
+      // Demonstra o contrato: citar "cpf" no pedido faz o texto levar um CPF já mascarado, e o endereço digitado
+      // passa a ser conferido digitando-o de novo (no back-end vale para dado sensível ou leitura de terceiros).
+      const comDadoSensivel = digitado && /\bcpf\b/.test(norm);
       const args = {
         destinatario,
         assunto: "Resumo semanal de receita",
-        corpo: "Olá, time.\n\nSegue o resumo da semana: receita estável, 3 contestações abertas e nenhuma falha de liquidação.\n\nAbraços,",
+        corpo: `Olá, time.\n\nSegue o resumo da semana: receita estável, 3 contestações abertas e nenhuma falha de liquidação.${comDadoSensivel ? "\nTitular da conta: CPF ***.982.247-**." : ""}\n\nAbraços,`,
       };
       if (simulacao) {
         usar(intencao, args);
@@ -290,12 +303,20 @@ export function turno({ texto, usuario, u2, ferramentasDoAgente, pendente = null
         ferramenta: "enviar_email",
         titulo: "Enviar e-mail",
         campos: [
-          { rotulo: "Para", valor: args.destinatario },
+          digitado
+            ? { rotulo: "Para (endereço digitado)", valor: destinatario }
+            : { rotulo: "Para", valor: `${COLEGA_DO_EMAIL.nome} (${destinatario})` },
+          { rotulo: "Enviado por", valor: enviadoPor },
           { rotulo: "Assunto", valor: args.assunto },
           { rotulo: "Mensagem", valor: args.corpo },
         ],
         argumentos: args,
         situacao: "pendente",
+        destinatario_externo: digitado,
+        exige_endereco_digitado: comDadoSensivel,
+        aviso: digitado
+          ? [AVISO_DESTINATARIO_EXTERNO, comDadoSensivel && AVISO_DADO_MASCARADO, comDadoSensivel && AVISO_DIGITAR_ENDERECO].filter(Boolean).join(" ")
+          : null,
       };
       return fim("Preparei o e-mail abaixo. Revise e confirme para eu enviar.", "confirmacao", { confirmacao });
     }

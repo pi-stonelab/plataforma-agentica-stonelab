@@ -49,6 +49,12 @@ Interface ──REST──► API e login ─► Permissões ─► Orquestrador
 - **Frente 6 (Brenno), feitos:** (a) gancho de auditoria: `Plataforma(ao_registrar=funcao)`; (b) correspondência entre perfis e níveis de ferramenta: o nível vem do cargo (seção abaixo).
 - **Frente 7:** testes do back-end ficam no repositório (`backend/tests/`). O CI (`.github/workflows/ci.yml`) roda gitleaks, ruff e o pytest de `backend/`.
 
+## Conectores: a conta de cada pessoa
+Jira, Slack, Telegram, Google (Gmail, Agenda, Drive) e Microsoft (Outlook, Calendário, OneDrive) agem **com a conta da pessoa que pediu**, ligada na tela Conectores (`#/conectores`).
+O back-end guarda token, senha do SMTP próprio e chat do Telegram cifrados (`CHAVE_CREDENCIAIS`, `backend/app/credenciais_banco.py`) e nunca os devolve: a API só traz o nome da conta e o que ela permite.
+Rotas em `backend/app/rotas/conectores.py` (formato em `frontend/CONTRATO_API.md`, 6.6). `enviar_email` sai pela forma que a pessoa escolheu (conta da plataforma, SMTP próprio, Gmail ou Outlook) e,
+com endereço digitado, a confirmação exige `destinatario_conferido` (ou o endereço digitado de novo, se o texto leva dado sensível), e cada pessoa envia até 5 e-mails em 10 minutos. Admin e Auditor veem só a plataforma; Gestor de Acessos não usa conectores.
+
 ## Modelo de acesso: duas camadas
 Perfil do usuário **vem do token JWT + banco**, nunca do corpo da requisição nem do prompt.
 

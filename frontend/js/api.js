@@ -94,6 +94,8 @@ async function requisitar(metodo, caminho, corpo) {
 const get = (caminho) => requisitar("GET", caminho);
 const post = (caminho, corpo = {}) => requisitar("POST", caminho, corpo);
 const patch = (caminho, corpo = {}) => requisitar("PATCH", caminho, corpo);
+const put = (caminho, corpo = {}) => requisitar("PUT", caminho, corpo);
+const apagar = (caminho) => requisitar("DELETE", caminho);
 const qs = (params) => {
   const p = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== ""));
   const s = p.toString();
@@ -176,8 +178,16 @@ export const api = {
   },
 
   // ----- Sprint 3 -----
-  confirmarAcao: (conversaId, confirmacaoId, aprovar) =>
-    post(`/conversas/${conversaId}/confirmacoes/${confirmacaoId}`, { aprovar }),
+  /**
+   * `destinatarioConferido`: obrigatório quando a confirmação tem `destinatario_externo` (endereço digitado).
+   * `enderecoDigitado`: no lugar dele, quando tem `exige_endereco_digitado` (texto com dado sensível).
+   */
+  confirmarAcao: (conversaId, confirmacaoId, aprovar, destinatarioConferido = false, enderecoDigitado = null) =>
+    post(`/conversas/${conversaId}/confirmacoes/${confirmacaoId}`, {
+      aprovar,
+      destinatario_conferido: destinatarioConferido,
+      ...(enderecoDigitado === null ? {} : { endereco_digitado: enderecoDigitado }),
+    }),
 
   ferramentas: () => get("/ferramentas"),
 
@@ -189,6 +199,20 @@ export const api = {
   editarFicha: (id, ficha) => patch(`/rascunhos/${id}`, { ficha }),
   simularRascunho: (id, exemplo) => post(`/rascunhos/${id}/simulacao`, { exemplo }),
   aprovarRascunho: (id) => post(`/rascunhos/${id}/aprovar`),
+
+  // Conectores: as contas externas de cada pessoa (nunca devolvem token, senha nem chat)
+  conectores: () => get("/conectores"),
+  autorizarConector: (nome, { escrita = false, leituraDeEmails = false, acessos = [] } = {}) =>
+    get(`/conectores/${nome}/autorizar${qs({
+      escrita: escrita || undefined,
+      leitura_de_emails: leituraDeEmails || undefined,
+      acessos: acessos.length ? acessos.join(",") : undefined,
+    })}`),
+  desconectarConector: (nome) => apagar(`/conectores/${nome}`),
+  configurarSmtp: (dados) => post("/conectores/smtp", dados),
+  definirEnvioDeEmail: (envioDeEmail) => put("/conectores/preferencias", { envio_de_email: envioDeEmail }),
+  vincularTelegram: () => post("/conectores/telegram/vincular"),
+  conferirTelegram: () => post("/conectores/telegram/conferir"),
 
   // Monitoramento
   resumoUso: (dias = 30) => get(`/monitoramento/resumo${qs({ dias })}`),

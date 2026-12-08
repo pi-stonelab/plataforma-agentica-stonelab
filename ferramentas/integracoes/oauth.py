@@ -12,25 +12,33 @@ O que existe aqui (e é testado contra um servidor falso local):
 Pedir só o escopo mínimo: leitura por padrão (`escopos_de_leitura` do conector) e os de escrita só quando a pessoa
 usa uma ferramenta de escrita (autorização incremental: o `include_granted_scopes` do Google soma o que já havia).
 
-Nada daqui é rota HTTP: quem recebe a pessoa de volta do Google ou da Microsoft é o back-end.
-[A FAZER (Marcelo e Isabel, back-end, Sprint 3): as rotas GET /integracoes/{servico}/autorizar (chama `iniciar` com
-o usuário do token do login e redireciona para a URL devolvida) e GET /integracoes/{servico}/callback (chama `concluir`
-com o mesmo usuário; se o serviço mandou `error`, chama `cancelar`). Os estados pendentes ficam em memória neste
-processo: com mais de um processo, guardar `PEDIDOS_PENDENTES` numa tabela com validade de 10 minutos]
-[A FAZER (Larissa, interface, Sprint 3): o botão "Conectar conta" (e "Desconectar") na tela de conectores, para
-`GET /integracoes` (`registro.estado_integracoes`, campo `credencial` = pessoa) e as rotas acima]
+Os pedidos pendentes (`state`, `code_verifier`, validade de 10 minutos) ficam num `ProvedorDePedidos`: em memória aqui
+(testes e demonstração) ou no banco, trocado por `usar_pedidos(...)` no `lifespan` do back-end. O mesmo vale para o
+código de vínculo do Telegram, que usa o mesmo desenho (`nome="telegram"`).
+
+Cada serviço configura o que muda no `ConfiguracaoOAuth`: o nome e o separador do parâmetro de escopos (Slack:
+`user_scope`, separado por vírgula), PKCE ligado ou não, o corpo do endereço de token em JSON (Atlassian), um gancho
+`ler_token` que põe a resposta no formato comum (Slack entrega o token em `authed_user`) e um gancho `completar`
+que roda depois de trocar o código (Atlassian: descobrir o cloudid do site).
+
+Nada daqui é rota HTTP: quem recebe a pessoa de volta do serviço é o back-end (`backend/app/rotas/conectores.py`).
 """
 
 import base64
+import binascii
 import hashlib
+import json
 import secrets
 import threading
+from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from urllib.parse import urlencode
 
 from ferramentas.integracoes import credenciais
 from ferramentas.integracoes.cliente_http import PedidoRecusado, RespostaInvalida, pedir
+from ferramentas.integracoes.conector import CredencialRecusada
 
 VALIDADE_DO_ESTADO = timedelta(minutes=10)
 LIMITE_POR_PESSOA = 3
@@ -43,7 +51,14 @@ MENSAGEM_RESPOSTA_INVALIDA = "O serviço respondeu a autorização num formato i
 
 
 class AutorizacaoRecusada(Exception):
-    """A autorização não pôde ser concluída. A mensagem é para a pessoa e nunca traz código, token nem segredo."""
+    """A autorização não pôde ser concluída. A mensagem é para a pessoa e nunca traz código, token nem segredo.
+
+    `codigo` diz o motivo em uma palavra (o retorno do back-end o leva ao front): `pedido_invalido` (o `state` não
+    vale), `autorizacao_recusada` (o serviço não aceitou o código) ou o que o conector acrescentar."""
+
+    def __init__(self, mensagem, codigo="autorizacao_recusada"):
+        super().__init__(mensagem)
+        self.codigo = codigo
 
 
 @dataclass(frozen=True)
@@ -63,6 +78,13 @@ class ConfiguracaoOAuth:
     mais_amplos: dict = field(default_factory=dict)  # escopo -> escopos que o incluem
     escopos_de_escrita: frozenset = frozenset()
     prefixo_dos_escopos: str = ""  # Microsoft devolve "https://graph.microsoft.com/Calendars.Read"; aqui fica "Calendars.Read"
+    usa_pkce: bool = True  # Slack e Atlassian não documentam PKCE: não mandamos o que o serviço não conhece
+    parametro_de_escopos: str = "scope"  # Slack: "user_scope" (os escopos da pessoa, não os do bot)
+    separador_de_escopos: str = " "  # Slack separa por vírgula
+    token_em_json: bool = False  # Atlassian só aceita o endereço de token com corpo JSON
+    token_sem_validade: bool = False  # Slack sem rotação: o token não traz `expires_in` e não vence
+    ler_token: Callable | None = field(default=None, compare=False)  # resposta do token -> formato comum (ver `_credencial`)
+    completar: Callable | None = field(default=None, compare=False)  # (credencial, chamar) -> credencial; Atlassian: cloudid
 
 
 @dataclass
@@ -72,10 +94,29 @@ class PedidoPendente:
     escopos: frozenset
     code_verifier: str = field(repr=False)
     expira_em: datetime
+    conta: str = ""  # o cartão que a pessoa estava conectando ("gmail"), para o retorno dizer o que foi conectado
 
 
-class PedidosPendentes:
-    """Os `state` já entregues e ainda não usados. Uso único, preso à pessoa e ao serviço, com validade curta."""
+class ProvedorDePedidos(ABC):
+    """Onde ficam os pedidos pendentes. A subclasse escreve `guardar`, `retirar` e `limpar`."""
+
+    @abstractmethod
+    def guardar(self, pedido):
+        """Guarda o pedido e devolve o `state` (aleatório). Cada pessoa tem no máximo `LIMITE_POR_PESSOA` pedidos."""
+
+    @abstractmethod
+    def retirar(self, estado, nome, id_usuario=None):
+        """O pedido do `estado`, só se ele é deste serviço (`nome`) e, com `id_usuario`, desta pessoa. Uso único: sai
+        da lista ao ser retirado. Vencido, usado, de outro serviço ou de outra pessoa: None, e o pedido do dono
+        continua valendo (não dá para queimá-lo com um `state` roubado)."""
+
+    @abstractmethod
+    def limpar(self):
+        """Esquece todos os pedidos (testes e reinício da demonstração)."""
+
+
+class PedidosEmMemoria(ProvedorDePedidos):
+    """Testes e demonstração: um dicionário no processo."""
 
     def __init__(self):
         self._trava = threading.Lock()
@@ -98,13 +139,12 @@ class PedidosPendentes:
             self._pedidos[estado] = pedido
             return estado
 
-    def retirar(self, estado, id_usuario, nome):
-        """O pedido do `estado`, só se ele é desta pessoa e deste serviço. Uso único: sai da lista ao ser retirado."""
+    def retirar(self, estado, nome, id_usuario=None):
         with self._trava:
             self._recolher_vencidos()
             pedido = self._pedidos.get(estado) if isinstance(estado, str) else None
-            if pedido is None or pedido.id_usuario != id_usuario or pedido.nome != nome:
-                return None  # de outra pessoa ou serviço: o pedido do dono continua valendo (não dá para queimá-lo)
+            if pedido is None or pedido.nome != nome or (id_usuario is not None and pedido.id_usuario != id_usuario):
+                return None
             del self._pedidos[estado]
             return pedido
 
@@ -113,7 +153,18 @@ class PedidosPendentes:
             self._pedidos.clear()
 
 
-PEDIDOS_PENDENTES = PedidosPendentes()
+_ATIVO = {"pedidos": PedidosEmMemoria()}
+
+
+def usar_pedidos(provedor):
+    """Define onde ficam os pedidos pendentes do processo (o back-end troca o de memória pelo do banco ao subir)."""
+    if not isinstance(provedor, ProvedorDePedidos):
+        raise TypeError("provedor de pedidos inválido")
+    _ATIVO["pedidos"] = provedor
+
+
+def pedidos():
+    return _ATIVO["pedidos"]
 
 
 def _desafio_pkce(verificador):
@@ -124,6 +175,27 @@ def _desafio_pkce(verificador):
 def escopos_de(texto):
     """Os escopos de um campo `scope` (separados por espaço) como conjunto; ausente ou estranho: vazio."""
     return frozenset(texto.split()) if isinstance(texto, str) else frozenset()
+
+
+def conta_do_id_token(id_token):
+    """O e-mail (ou nome de usuário) do `id_token` de um login OpenID, só para mostrar qual conta foi ligada.
+
+    O token vem direto do endereço de token, por HTTPS, em resposta ao nosso `client_secret`: a assinatura não é
+    conferida porque nada é decidido com isso, só o texto da tela. Formato estranho: None."""
+    partes = id_token.split(".") if isinstance(id_token, str) else []
+    if len(partes) != 3:
+        return None
+    try:
+        carga = json.loads(base64.urlsafe_b64decode(partes[1] + "=" * (-len(partes[1]) % 4)))
+    except (ValueError, binascii.Error):
+        return None
+    if not isinstance(carga, dict):
+        return None
+    for campo in ("email", "preferred_username", "upn"):
+        valor = carga.get(campo)
+        if isinstance(valor, str) and 3 <= len(valor) <= 254 and valor.isprintable() and " " not in valor:
+            return valor
+    return None
 
 
 def _erro_do_servico(erro):
@@ -161,51 +233,75 @@ class FluxoOAuth:
         """"escrita" se algum dos escopos permite alterar algo; senão "leitura" (para a mensagem à pessoa)."""
         return "escrita" if set(escopos) & self.configuracao.escopos_de_escrita else "leitura"
 
-    def iniciar(self, id_usuario, escopos):
-        """O endereço da tela de consentimento para `id_usuario` pedir `escopos`. Redirecione a pessoa para ele."""
+    def iniciar(self, id_usuario, escopos, conta=""):
+        """O endereço da tela de consentimento para `id_usuario` pedir `escopos`. Redirecione a pessoa para ele.
+
+        `conta` é o cartão que ela está conectando; volta no retorno (`concluir_do_estado`)."""
         escopos = frozenset(escopos)
         if not escopos or not isinstance(id_usuario, str) or not id_usuario.strip():
             raise ValueError("pessoa e escopos são obrigatórios")
-        verificador = secrets.token_urlsafe(64)
-        estado = PEDIDOS_PENDENTES.guardar(
-            PedidoPendente(id_usuario, self.nome, escopos, verificador, credenciais.agora() + VALIDADE_DO_ESTADO)
-        )
         configuracao = self.configuracao
+        verificador = secrets.token_urlsafe(64) if configuracao.usa_pkce else ""
+        estado = self._pedidos.guardar(
+            PedidoPendente(
+                id_usuario, self.nome, escopos, verificador, credenciais.agora() + VALIDADE_DO_ESTADO, conta
+            )
+        )
         parametros = {
             "response_type": "code",
             "client_id": configuracao.client_id,
             "redirect_uri": configuracao.redirect_uri,
-            "scope": " ".join(sorted(escopos | set(configuracao.escopos_sempre))),
+            configuracao.parametro_de_escopos: configuracao.separador_de_escopos.join(
+                sorted(escopos | set(configuracao.escopos_sempre))
+            ),
             "state": estado,
-            "code_challenge": _desafio_pkce(verificador),
-            "code_challenge_method": "S256",
             **configuracao.parametros_da_autorizacao,
         }
+        if configuracao.usa_pkce:
+            parametros |= {"code_challenge": _desafio_pkce(verificador), "code_challenge_method": "S256"}
         return f"{configuracao.url_de_autorizacao}?{urlencode(parametros)}"
+
+    @property
+    def _pedidos(self):
+        return pedidos()
 
     def cancelar(self, id_usuario, estado):
         """A pessoa recusou na tela de consentimento: esquece o pedido."""
-        PEDIDOS_PENDENTES.retirar(estado, id_usuario, self.nome)
+        self._pedidos.retirar(estado, self.nome, id_usuario)
+
+    def cancelar_do_estado(self, estado):
+        """O mesmo, no retorno sem login: a pessoa vem do `state`. Devolve o pedido (ou None) para a auditoria."""
+        return self._pedidos.retirar(estado, self.nome)
 
     def concluir(self, id_usuario, estado, codigo):
         """Troca o `codigo` por tokens e guarda a credencial de `id_usuario`. `AutorizacaoRecusada` se não valer."""
-        pedido = PEDIDOS_PENDENTES.retirar(estado, id_usuario, self.nome)
+        return self._concluir(self._pedidos.retirar(estado, self.nome, id_usuario), codigo)[1]
+
+    def concluir_do_estado(self, estado, codigo):
+        """Como `concluir`, no retorno sem login: a pessoa vem do `state` (de uso único e deste serviço).
+        Devolve `(pedido, credencial)`."""
+        return self._concluir(self._pedidos.retirar(estado, self.nome), codigo)
+
+    def _concluir(self, pedido, codigo):
         if pedido is None or not isinstance(codigo, str) or not 1 <= len(codigo) <= 2048:
-            raise AutorizacaoRecusada(MENSAGEM_ESTADO_INVALIDO)
+            raise AutorizacaoRecusada(MENSAGEM_ESTADO_INVALIDO, "pedido_invalido")
         formulario = {
             "grant_type": "authorization_code",
             "code": codigo,
             "redirect_uri": self.configuracao.redirect_uri,
-            "code_verifier": pedido.code_verifier,
+            **({"code_verifier": pedido.code_verifier} if self.configuracao.usa_pkce else {}),
             **self._cliente(),
         }
         try:
             dados = self._pedir_token("trocar_codigo", formulario)
         except PedidoRecusado:
             raise AutorizacaoRecusada(MENSAGEM_CODIGO_RECUSADO) from None
-        credencial = self._credencial(dados, anterior=None, solicitados=pedido.escopos)
-        self.provedor.guardar(id_usuario, self.nome, credencial)
-        return credencial
+        anterior = self.provedor.ler(pedido.id_usuario, self.nome)
+        credencial = self._credencial(dados, anterior=anterior, solicitados=pedido.escopos, somar=True)
+        if self.configuracao.completar is not None:
+            credencial = self.configuracao.completar(credencial, self._chamar)
+        self.provedor.guardar(pedido.id_usuario, self.nome, credencial)
+        return pedido, credencial
 
     def renovar(self, credencial):
         """Uma `Credencial` nova a partir do token de renovação. Autorização acabada: `ConcessaoRevogada`."""
@@ -238,29 +334,55 @@ class FluxoOAuth:
         return cliente
 
     def _pedir_token(self, etapa, formulario):
-        url = self.configuracao.url_do_token
+        configuracao = self.configuracao
+        url = configuracao.url_do_token
+        corpo = {"corpo": formulario} if configuracao.token_em_json else {"formulario": formulario}
         # 401 aqui (`CredencialRecusada`) é o client_id ou o client_secret do app errados: erro de configuração
-        return self._chamar(etapa, lambda: pedir("POST", url, formulario=formulario, repetivel=True)).dados
+        try:
+            return self._chamar(etapa, lambda: pedir("POST", url, repetivel=True, **corpo)).dados
+        except CredencialRecusada as recusa:
+            if recusa.status == 403 and _erro_do_servico(recusa) is not None:  # a Atlassian recusa o código ou o token com 403
+                raise PedidoRecusado(recusa.status, recusa.dados) from None
+            raise
 
-    def _credencial(self, dados, anterior, solicitados=frozenset()):
-        """Valida a resposta do endereço de token e monta a `Credencial`. Formato estranho: `RespostaInvalida`."""
+    def _credencial(self, dados, anterior, solicitados=frozenset(), somar=False):
+        """Valida a resposta do endereço de token e monta a `Credencial`. Formato estranho: `RespostaInvalida`.
+
+        `somar`: o consentimento é por partes (Gmail hoje, Agenda amanhã), então os escopos que a pessoa já tinha
+        continuam valendo. Os que o serviço devolve além do que foi pedido agora (o `include_granted_scopes` do Google
+        devolve os de antes, inclusive os que a pessoa já desconectou aqui) não entram. Na renovação, o que vale é o
+        que o registro local já tinha: nunca cresce."""
+        configuracao = self.configuracao
         if not isinstance(dados, dict):
             raise RespostaInvalida(MENSAGEM_RESPOSTA_INVALIDA)
+        if configuracao.ler_token is not None:
+            dados = configuracao.ler_token(dados)
         token = dados.get("access_token")
         duracao = dados.get("expires_in")
         if not token_valido(token) or str(dados.get("token_type", "")).lower() != "bearer":
             raise RespostaInvalida(MENSAGEM_RESPOSTA_INVALIDA)
         if isinstance(duracao, str) and duracao.isdigit():
             duracao = int(duracao)
-        if type(duracao) is not int or not 1 <= duracao <= SEGUNDOS_DO_TOKEN_NO_MAXIMO:
+        if duracao is None and configuracao.token_sem_validade:
+            vence_em = credenciais.SEM_VALIDADE
+        elif type(duracao) is int and 1 <= duracao <= SEGUNDOS_DO_TOKEN_NO_MAXIMO:
+            vence_em = credenciais.agora() + timedelta(seconds=duracao)
+        else:
             raise RespostaInvalida(MENSAGEM_RESPOSTA_INVALIDA)
         renovacao = dados.get("refresh_token") or (anterior.refresh_token if anterior else None)
         if renovacao is not None and not token_valido(renovacao):
             raise RespostaInvalida(MENSAGEM_RESPOSTA_INVALIDA)
-        prefixo = self.configuracao.prefixo_dos_escopos
-        concedidos = frozenset(e.removeprefix(prefixo) for e in escopos_de(dados.get("scope")))
-        concedidos = concedidos or (anterior.escopos if anterior else frozenset(solicitados))
-        return credenciais.Credencial(token, credenciais.agora() + timedelta(seconds=duracao), concedidos, renovacao)
+        prefixo = configuracao.prefixo_dos_escopos
+        do_servico = frozenset(e.removeprefix(prefixo) for e in escopos_de(dados.get("scope")))
+        antes = anterior.escopos if anterior else frozenset()
+        if somar:
+            permitidos = frozenset(solicitados) | set(configuracao.escopos_sempre)
+            concedidos = (do_servico & permitidos if do_servico else frozenset(solicitados)) | antes
+        else:
+            concedidos = do_servico & antes if do_servico and anterior else (do_servico or antes)
+        conta = dados.get("conta") or conta_do_id_token(dados.get("id_token")) or (anterior.conta if anterior else None)
+        extras = dict(anterior.extras) if anterior else {}
+        return credenciais.Credencial(token, vence_em, concedidos, renovacao, conta, extras, anterior.desde if anterior else None)
 
 
 def token_valido(valor):

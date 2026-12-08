@@ -11,19 +11,20 @@ token de renovação quando venceu, guarda o novo par, e apaga a conta se o serv
 (a pessoa revogou, a senha mudou, o administrador desligou o app). Duas renovações da mesma conta ao mesmo tempo
 viram uma só (o Microsoft troca o token de renovação a cada uso, então a segunda falharia).
 
-Quem guarda de verdade é o back-end. O provedor em memória daqui serve a testes e à demonstração: os tokens
-somem quando o processo reinicia.
+Quem guarda de verdade é o back-end (`backend/app/credenciais_banco.py`: tabela `credenciais_externas`, segredos
+cifrados com Fernet, trocado por `usar(...)` no `lifespan`). O provedor em memória daqui serve a testes e à
+demonstração: as contas somem quando o processo reinicia.
 
-[A FAZER (Marcelo e Isabel, back-end, Sprint 3): um `ProvedorNoBanco(ProvedorDeCredencial)` com os três métodos
-abstratos (`ler`, `guardar`, `apagar`) sobre uma tabela `credenciais_externas` (id_usuario, servico, escopos,
-expira_em e os dois tokens CIFRADOS com uma chave do .env, nunca em texto puro), e `credenciais.usar(provedor)`
-no `lifespan`. Só o token de renovação precisa ficar guardado de forma durável; o de acesso pode ficar em memória]
+Além do token, a `Credencial` leva três dados que não são do OAuth: `conta` (como a conta aparece para a pessoa,
+sem segredo), `extras` (o que só esta integração precisa e é segredo: cloudid do Jira, chat do Telegram, dados do
+SMTP próprio) e `desde` (quando a conta foi ligada, preenchido pelo provedor). Conta sem token (SMTP próprio e
+Telegram) usa `Credencial.sem_token`.
 """
 
 import logging
 import threading
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 
 from ferramentas.base import ErroFerramenta
@@ -32,6 +33,8 @@ from ferramentas.integracoes.conector import TravasPorChave
 logger = logging.getLogger(__name__)
 
 MARGEM_DE_VENCIMENTO = timedelta(seconds=60)  # renova um pouco antes de vencer, para o token não morrer no caminho
+SEM_VALIDADE = datetime.max.replace(tzinfo=UTC)  # a conta não tem token que vence (SMTP próprio, Telegram, Slack)
+ONDE_CONECTAR = "Conectores"
 
 
 def agora():
@@ -45,8 +48,8 @@ class ContaNaoLigada(ErroFerramenta):
     def __init__(self, rotulo):
         super().__init__(
             "integracao_indisponivel",
-            f"A conta {rotulo} desta pessoa não está ligada. Avise o usuário para conectar a conta na tela de "
-            "integrações e não tente de novo.",
+            f"A conta {rotulo} desta pessoa não está ligada. Avise o usuário para conectar a conta em "
+            f"{ONDE_CONECTAR} e não tente de novo.",
         )
 
 
@@ -57,7 +60,7 @@ class PermissaoInsuficiente(ErroFerramenta):
         super().__init__(
             "integracao_indisponivel",
             f"A conta {rotulo} desta pessoa não deu a permissão de {tipo_de_acesso}. Avise o usuário para "
-            "reconectar a conta na tela de integrações liberando essa permissão.",
+            f"reconectar a conta em {ONDE_CONECTAR} liberando essa permissão.",
         )
 
 
@@ -73,6 +76,18 @@ class Credencial:
     expira_em: datetime
     escopos: frozenset
     refresh_token: str | None = field(default=None, repr=False)
+    conta: str | None = None  # como a conta aparece para a pessoa ("Equipe X", e-mail da conta): nunca segredo
+    extras: dict = field(default_factory=dict, repr=False)  # segredos de uma integração (cloudid, chat, SMTP)
+    desde: datetime | None = field(default=None, compare=False)  # quando foi ligada; o provedor preenche
+
+    @classmethod
+    def sem_token(cls, escopos=frozenset(), conta=None, extras=None):
+        """Conta que não vive de token OAuth (SMTP próprio e Telegram): só a conta e os dados dela."""
+        return cls("", SEM_VALIDADE, frozenset(escopos), None, conta, dict(extras or {}))
+
+    @property
+    def tem_token(self):
+        return bool(self.access_token)
 
     def valida(self):
         return agora() + MARGEM_DE_VENCIMENTO < self.expira_em
@@ -104,7 +119,7 @@ class ProvedorDeCredencial(ABC):
         """Esquece a credencial da pessoa nesse serviço. Sem credencial, não faz nada."""
 
     def ligada(self, id_usuario, servico):
-        """True se a pessoa tem conta ligada (para a tela de conectores e para escolher Google ou Microsoft)."""
+        """True se a pessoa tem conta ligada (para a tela Conectores e para escolher Google ou Microsoft)."""
         return self.ler(id_usuario, servico) is not None
 
     def _trava_da_conta(self, id_usuario, servico):
@@ -168,7 +183,9 @@ class ProvedorEmMemoria(ProvedorDeCredencial):
 
     def guardar(self, id_usuario, servico, credencial):
         with self._trava:
-            self._contas[(id_usuario, servico)] = credencial
+            anterior = self._contas.get((id_usuario, servico))
+            desde = credencial.desde or (anterior.desde if anterior else None) or agora()
+            self._contas[(id_usuario, servico)] = replace(credencial, desde=desde)
 
     def apagar(self, id_usuario, servico):
         with self._trava:

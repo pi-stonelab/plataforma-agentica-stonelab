@@ -10,7 +10,7 @@ from ferramentas.mensagens_internas import (
     assinado,
     com_rotulo,
     escolher_da_lista,
-    exigir_integracao,
+    exigir_conta,
     liberados_para_o_agente,
     texto_mascarado,
 )
@@ -47,7 +47,7 @@ class AbrirChamadoJira(FerramentaComConfirmacao):
         return f"{texto} Tipos de chamado: {', '.join(tipos) or 'nenhum'} (o primeiro é o padrão)."
 
     def montar(self, argumentos, usuario):
-        exigir_integracao(JIRA)
+        exigir_conta(JIRA, usuario)
         projetos, tipos = JIRA.destinos()
         projeto = escolher_da_lista(argumentos.get("projeto") or projetos[0], projetos, "Projeto")
         tipo = escolher_da_lista(argumentos.get("tipo") or tipos[0], tipos, "Tipo de chamado")
@@ -60,7 +60,7 @@ class AbrirChamadoJira(FerramentaComConfirmacao):
     def efetivar(self, conteudo, usuario):
         simulado = JIRA.demonstracao()
         try:
-            chave = JIRA.abrir(conteudo["projeto"], conteudo["tipo"], conteudo["resumo"], conteudo["texto"])
+            chave = JIRA.abrir(usuario.id_usuario, conteudo["projeto"], conteudo["tipo"], conteudo["resumo"], conteudo["texto"])
         except DestinoNaoPermitido:  # o projeto ou o tipo saiu da lista do .env depois da prévia
             mensagem = "Esse projeto ou tipo não está mais liberado. Nada foi criado."
             raise ErroFerramenta("parametro_invalido", mensagem) from None

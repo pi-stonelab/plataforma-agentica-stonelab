@@ -275,14 +275,14 @@ class TestPreviasNoTerminal(unittest.TestCase):
                 "EMAIL_SMTP_PORTA": str(servidor.porta),
                 "EMAIL_SMTP_SEGURANCA": "nenhuma",
                 "EMAIL_REMETENTE": "plataforma@stonelab.example",
-                "EMAIL_DESTINO_TESTE": "pedro@pessoal.example",
             }
             with mock.patch.dict("os.environ", ambiente):
                 texto = self.conversar(["s"])
         (recebida,) = servidor.mensagens
-        self.assertEqual(recebida["To"], "pedro@pessoal.example")
-        self.assertEqual(recebida["Subject"], "[TESTE] Vendas de outubro")
-        self.assertIn("enviado por SMTP ao destino de teste", texto)
+        contato = dados_sinteticos.contato_para_email("M00001", ("financeiro", "socio"))
+        self.assertEqual(recebida["To"], contato["email"])
+        self.assertEqual(recebida["Subject"], "Vendas de outubro")
+        self.assertRegex(texto, r"MSG-[B-Z]{12}, enviado por SMTP\)")
         self.assertEqual(enviadas(), [])
 
     def test_n_descarta_e_enter_deixa_para_depois(self):

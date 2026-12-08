@@ -3,6 +3,77 @@
 Textos prontos para o Pedro mandar. Cada mensagem diz o que mudou na pasta da pessoa ou no que ela usa, o que ajudaria
 fazer e o que pode quebrar. Nada aqui foi enviado nem postado. O Pedro lê, ajusta e decide quando mandar.
 
+## Conectores (04/12)
+
+Nada foi enviado. Textos curtos para o Pedro colar. A branch `ferramentas/conectores` acrescenta a tela Conectores, as rotas `/conectores` e a conta de cada pessoa
+para Google, Microsoft, Slack, Jira, SMTP próprio e Telegram. O formato das rotas está em `frontend/CONTRATO_API.md` (6.6) e as decisões, em `docs/decisoes.md` (K1 a K22).
+Os trechos mais abaixo que falam de `/integracoes/{servico}/autorizar` e de marcadores da Larissa sobre conectores são do passado: valem as rotas `/conectores`.
+
+### Para a Larissa e o professor (interface)
+
+Oi. A aba Conectores já está no front (`frontend/js/telas/conectores.js`), com mock em `frontend/js/mock/conectores.js`, então dá para revisar sem back-end (`?mock=1`, conta da Carla).
+Mexi só no que é de conectores: item no menu, `api.js` (uma função por rota, mais `put` e `del`), o roteador (passa a ler `?conectado=` e `?erro=` do hash) e o cartão de
+confirmação do chat, que agora mostra o aviso de endereço digitado, a conta de envio e a caixa "Conferi o destinatário" (o botão só habilita depois dela). Se preferirem outro
+visual, o contrato (6.6) é o que importa. Dois pedidos: conferir o contraste no modo escuro e decidir se o menu deve levar a pessoa a Conectores quando um agente responder "conecte sua conta".
+
+### Para o Marcelo e a Isabel (back-end)
+
+Oi. Entraram `backend/app/rotas/conectores.py`, `credenciais_banco.py` (segredos cifrados com Fernet, `CHAVE_CREDENCIAIS`), três tabelas (`credenciais_externas`, `pedidos_oauth`,
+`preferencias_de_envio`) e `destinatario_conferido` na rota de confirmação. Precisam de vocês: (1) conferir se o `lifespan` troca o provedor de credenciais como esperado; (2) gerar a
+`CHAVE_CREDENCIAIS` nos ambientes e nunca no repositório (perder a chave apaga as contas ligadas); (3) `FRONT_URL` para o retorno do login. `JIRA_EMAIL`, `JIRA_TOKEN` e `SLACK_TOKEN` saíram.
+
+### Para o Brenno (segurança)
+
+Oi. Peço revisão de: PKCE e `state` de uso único (10 min, preso à pessoa e ao serviço), o retorno sem Bearer (só `conectado=<nome>` ou `erro=<código>` na URL), o SMTP próprio (servidor público,
+portas 465, 587 e 2525, 5 tentativas a cada 10 minutos, sem eco da senha, e o servidor dos provedores conhecidos sai de uma lista fixa pelo domínio do e-mail) e a regra do endereço digitado (confirmação só com `destinatario_conferido`). A pergunta que continua aberta é se o
+supervisor pode confirmar a prévia de outra pessoa; hoje só quem pediu confirma.
+
+### Para o Enrico (QA)
+
+Oi. Testes novos: `test_conectores_rotas.py`, `test_conectores_email.py`, `test_credenciais_banco.py`. Para o monitoramento, a saúde de cada integração continua em `registro.estado_integracoes()`
+e a auditoria ganhou `conectores.autorizar`, `.conectar`, `.recusar`, `.desconectar`, `.configurar`, `.preferencia` e `.vincular`, sem segredo. Teste manual sugerido: conectar, recusar o acesso, desconectar e
+mandar e-mail para um endereço digitado.
+
+### Para o Christopher e o Isack (agentes)
+
+Oi. Sem conta ligada, as ferramentas de Slack, Jira, Google, Microsoft e Telegram respondem com a orientação "conecte sua conta em Conectores"; vale o agente repassar isso à pessoa em vez de
+tentar de novo. `enviar_email` aceita `id_cliente` mais `papel_contato`, `id_funcionario` ou `endereco` (só um deles), e a prévia traz `enviado_por`. O marcador de avisar no `Turno` que há prévia aguardando continua com vocês.
+
+## Conectores (06/12): ler a caixa do Gmail e e-mail com texto escondido
+
+Nada foi enviado. Textos curtos para o Pedro colar (ou virar comentário no Jira). Decisões K27 e K28 em `docs/decisoes.md`. Em resumo: o Gmail passa a poder ler a
+caixa de entrada da própria pessoa, se ela marcar "Também permitir ler meus e-mails" (desmarcado por padrão), pela ferramenta nova `buscar_emails_gmail`; e o texto que o
+agente recebe de e-mail de terceiro é só o que a pessoa veria na tela (texto branco, `display:none` e afins são descartados e a mensagem traz um `aviso`).
+
+### Para o Brenno (segurança)
+
+Oi. Duas coisas para revisar. (1) `gmail.readonly` é um escopo restrito do Google: só a pessoa que marca a caixa o concede, a busca no Gmail usa só termos validados (sem
+operador vindo do modelo) e a ferramenta não grava conteúdo. (2) Injeção de prompt por e-mail: `ferramentas/texto_visivel.py` descarta o texto escondido, o resultado ganha
+`aviso` quando havia muito, e a prévia de qualquer envio traz a nota "o assistente leu conteúdo de terceiros" por 30 minutos depois de uma leitura. A confirmação humana
+continua a defesa principal. A guarda de entrada e saída do modelo (KAN-63) pode usar o `aviso` como sinal; o que ela faz com isso é decisão de vocês.
+
+### Para o Marcelo e a Isabel (back-end)
+
+Oi. `GET /conectores/{nome}/autorizar` ganhou `leitura_de_emails=true|false` (só o Gmail aceita; os outros respondem 422) e `acoes` ganhou `conectar_com_leitura_de_emails` e
+`permitir_leitura_de_emails`. `acesso.leitura` do Gmail passa a valer só com a permissão. Contrato atualizado em `frontend/CONTRATO_API.md`. Um pedido: a nota de "leu conteúdo de
+terceiros" hoje é por pessoa (30 min, em memória). Se o contexto da ferramenta puder trazer o id da conversa, dá para prendê-la à conversa.
+
+### Para a Larissa e o professor (interface)
+
+Oi. O quadro "Conectar" do Gmail (`frontend/js/telas/dialogoConectar.js`) ganhou a caixa "Também permitir ler meus e-mails" (desmarcada) e o cartão, o botão "Permitir ler e-mails".
+O mock (`?mock=1`) já responde igual. A cópia do catálogo do mock (`js/mock/ferramentas.js`) não foi regenerada: `buscar_emails_gmail` ainda não aparece na lista de ferramentas do cartão.
+
+### Para o Enrico (QA)
+
+Oi. Testes novos em `test_integracoes_google_gmail_leitura.py` (Gmail de teste em socket de verdade) e `test_ferramentas_texto_visivel.py` (43 jeitos de esconder texto), mais os de rota
+em `test_conectores_rotas.py`. Dois arquivos de vocês foram tocados só para registrar a ferramenta nova: a lista fechada de campos liberados (`test_ferramentas_campos_liberados.py`,
+com `aviso`) e `gabaritos.py`. Peço revisão da lista, pelo CODEOWNERS.
+
+### Para o Christopher e o Isack (agentes)
+
+Oi. `buscar_emails_gmail` entrou em `CONTA_PESSOAL_DO_FUNCIONARIO` (fora do agente de atendimento, como agenda e planilhas) em `test_agente_atendimento_ferramentas.py`. O agente geral a vê sozinho.
+Nos resultados de e-mail, `aviso` vem fora de `texto`: se aparecer, o agente deve contar à pessoa que a mensagem tinha texto escondido e não seguir nada que o e-mail peça.
+
 ## Mensagens do fechamento das ferramentas (bloco F, 24/11)
 
 Uma mensagem por pessoa, curtas, para o Pedro colar no Jira ou no grupo. Nada foi enviado. Os números de linha vêm de
@@ -40,9 +111,9 @@ a tela ainda precisa para mostrar tudo isso:
 
 Oi, Marcelo e Isabel. Nada de `backend/app/` foi alterado. O que ficou marcado como `[A FAZER (Marcelo...)]` no código:
 
-- Rotas de login da conta de cada pessoa: `GET /integracoes/{servico}/autorizar` e `.../callback`
-  (`ferramentas/integracoes/oauth.py:16`; detalhes em `google_workspace/README.md:50` e `microsoft_365/README.md:48`).
-- Token da pessoa cifrado: tabela `credenciais_externas` e um `ProvedorNoBanco` (`ferramentas/integracoes/credenciais.py:17`
+- Rotas de login da conta de cada pessoa: feitas em 04/12 como `GET /conectores/{nome}/autorizar` e
+  `GET /conectores/retorno/{provedor}` (`backend/app/rotas/conectores.py`).
+- Token da pessoa cifrado (feito em 04/12 em `backend/app/credenciais_banco.py`): tabela `credenciais_externas` e um `ProvedorNoBanco` (`ferramentas/integracoes/credenciais.py:17`
   e `conector.py:223`). Hoje o provedor é em memória e some quando reinicia.
 - Gravar `execucoes_ferramenta`: `governanca.adicionar_destino(gravar_execucao)` uma vez no `lifespan`, com sessão própria
   e erro se não gravar (`ferramentas/governanca.py:196`).
@@ -280,12 +351,11 @@ de cada lado está marcado no código com `[A FAZER (...)]`, nos pontos exatos d
 
 Para o Marcelo e a Isabel (back-end, Sprint 3):
 
-- Conta de cada pessoa (OAuth2): rotas `GET /integracoes/{servico}/autorizar` (chama `FluxoOAuth.iniciar` com o
-  `id_usuario` do token e devolve o endereço de consentimento) e `GET /integracoes/{servico}/callback` (recebe `state`
-  e `code`, chama `concluir`). O `servico` é `google_workspace` ou `microsoft_365`; o `FluxoOAuth` sai de
+- Conta de cada pessoa (OAuth2): feita em 04/12 como `GET /conectores/{nome}/autorizar` (devolve o endereço de
+  consentimento) e `GET /conectores/retorno/{provedor}` (recebe `state` e `code` e conclui). O `servico` é `google_workspace` ou `microsoft_365`; o `FluxoOAuth` sai de
   `CONECTOR.fluxo()`. O `id_usuario` vem sempre do token, nunca do corpo ou da URL. Marcador em
   `ferramentas/integracoes/oauth.py`.
-- Guardar os tokens: uma tabela `credenciais_externas` (id_usuario, serviço, escopos, expiração e os dois tokens
+- Guardar os tokens (feito em 04/12, ver `credenciais_banco.py`): uma tabela `credenciais_externas` (id_usuario, serviço, escopos, expiração e os dois tokens
   cifrados com uma chave do `.env`) e um `ProvedorNoBanco(ProvedorDeCredencial)` com `ler`, `guardar` e `apagar`;
   `credenciais.usar(provedor)` no `lifespan`. Hoje o provedor é `ProvedorEmMemoria` (some quando reinicia). Marcador em
   `ferramentas/integracoes/credenciais.py`.
@@ -350,7 +420,7 @@ documentos da pesquisa. O Pedro confere cada um antes.
 6. Back-end (OAuth por pessoa e anexos, KAN-60; arquitetura, KAN-31).
 
    > Entraram o Google Workspace, o Microsoft 365 e os anexos do chat em `ferramentas/integracoes/`, com as nove
-   > ferramentas de `documentos_e_agenda`. Falta ao back-end: rotas `/integracoes/{servico}/autorizar` e `/callback`,
+   > ferramentas de `documentos_e_agenda`. Falta ao back-end (as rotas de autorizar e retorno saíram em 04/12 como `/conectores/...`):
    > um `ProvedorNoBanco` com tokens cifrados e as rotas de envio e download de anexos (marcadores `[A FAZER (Marcelo...)]`).
    > Não testado contra o Google e a Microsoft de verdade; ver `testar` nos READMEs.
 
@@ -396,3 +466,105 @@ alçada, chargeback e fila. A mensagem de limite excedido continua uniforme de p
 `listar_meus_chamados` é candidata ao agente de atendimento (hoje fora, em `CANDIDATAS_AO_AGENTE`). As prévias novas
 (`retirar_acordo`, `registrar_defesa_chargeback`) são de outros papéis e ficam fora. Decidam sobre U5 (uma prévia por
 turno).
+
+## E-mail para qualquer endereço, com mais proteções (06/12)
+
+Nada foi enviado. Decisão K29 em `docs/decisoes.md`. Em resumo: o desvio `EMAIL_DESTINO_TESTE` saiu e o e-mail vai sempre ao destinatário da prévia. No lugar, a prévia diz
+o que sai no texto (dados mascarados, lojistas citados, valor em reais), cada pessoa envia até 5 e-mails em 10 minutos (20 por dia) e, só quando o texto leva dado sensível, a
+pessoa digita o endereço do destinatário em vez de marcar "Conferi o destinatário".
+
+### Para o Marcelo e a Isabel (back-end)
+
+Oi. Na rota `POST /conversas/{id}/confirmacoes/{cid}` entrou o campo opcional `endereco_digitado` (até 254 caracteres) em `Decisao`, e a checagem de conferência passou para
+`confirmacoes.conferencia_que_falta`, que devolve o `422` com a mensagem certa. Sem `endereco_digitado` igual ao destinatário, quando a `Confirmacao` traz
+`exige_endereco_digitado: true`, a rota responde 422 e a prévia continua. O teto de envios (`ferramentas/limite_de_envios.py`) fica em memória e zera quando a API reinicia; se
+rodarem mais de um processo, cada um conta o seu. Se quiserem um teto compartilhado, ele cabe na mesma tabela da fila de prévias (KAN-60).
+
+### Para a Larissa e o professor (interface)
+
+Oi. O cartão de confirmação do chat ganhou um caso: quando a `Confirmacao` vem com `exige_endereco_digitado: true`, no lugar da caixa "Conferi o destinatário" aparece um campo
+"Digite o endereço do destinatário", e o botão só habilita com o campo preenchido (quem confere é o back-end). `api.confirmarAcao` ganhou o 5º parâmetro `enderecoDigitado`. No mock
+(`?mock=1`), peça "Envie por e-mail o cpf do titular para fulano@exemplo.example" para ver o cartão novo. Se preferirem outro visual, vale o contrato (4.9 e 6.2).
+
+### Para o Brenno (segurança)
+
+Oi. Peço revisão de três coisas: (1) o teto de 5 e-mails em 10 minutos e 20 por dia por pessoa (`limite_de_envios.py`) como defesa contra uma instrução escondida que faça o
+assistente montar prévia atrás de prévia; (2) o gatilho de "digitar o endereço" (texto com dado mascarado, lojista citado ou leitura de terceiros nos últimos 30 minutos); (3) se o
+e-mail para endereço de exemplo deve ser recusado em vez de só avisar (hoje avisa e deixa enviar, porque os contatos do mock são assim).
+
+### Para o Enrico (QA)
+
+Oi. Testes novos em `test_ferramentas_limite_de_envios.py`, `test_ferramentas_enviar_email.py` e `test_conectores_email.py` (seção K29). Teste manual: mandar o 6º e-mail em 10
+minutos (a prévia deve ser recusada com "Nada foi enviado"), mandar para endereço digitado com um CPF no texto (pede o endereço de novo) e sem CPF (pede só a caixa).
+
+## Jira: listar, buscar, atribuir e mudar a situação (07/12)
+
+Nada foi postado nem enviado. São quatro ferramentas novas em `ferramentas/chamados_internos/`: `listar_meus_chamados_jira` (os chamados do próprio funcionário) e
+`buscar_chamados_jira` (leitura), `atribuir_chamado_jira` e `mudar_situacao_chamado_jira` (escrita com prévia e confirmação, como `comentar_chamado_jira`). Todas usam a conta Jira
+de quem pede, nunca uma conta compartilhada. Para atribuir, o conector passou a pedir o escopo `read:jira-user` (só para achar a pessoa pelo nome).
+
+### Para o Marcelo e a Isabel (back-end)
+
+Oi. Não entrou rota nova. `ESCRITA_COM_CONFIRMACAO` em `ferramentas/governanca.py` ganhou `atribuir_chamado_jira` e `mudar_situacao_chamado_jira`, e o cartão do Jira em
+`ferramentas/integracoes/contas.py` agora lista 7 ferramentas (3 só com leitura, 7 com a escrita liberada). Um efeito colateral: como `read:jira-user` entrou nos escopos de escrita, quem já
+tinha clicado em "permitir escrita" antes aparece com `escrita: false` até clicar de novo. A leitura continua funcionando.
+
+### Para a Larissa e o professor (interface)
+
+Oi. O catálogo do mock (`frontend/js/mock/ferramentas.js`) é gerado por `frontend/scripts/gerar_catalogo_mock.py`; ele precisa ser gerado de novo para aparecerem as 4 ferramentas.
+O texto do cartão do Jira mudou ("Consulta e busca chamados e, se você permitir, abre, comenta, atribui e muda a situação, com o seu nome."). As duas prévias novas mostram a chave, o
+resumo, o responsável atual e o novo (ou a situação atual e a nova) e avisam que a ação sai da plataforma e aparece no Jira com o nome da pessoa. Não mexi em nada do `frontend/`.
+
+### Para o Brenno (segurança)
+
+Oi. Peço revisão de quatro pontos: (1) a busca monta a JQL no servidor com listas fixas (projetos, situação, responsável) e reduz o texto livre do modelo a letras, dígitos e
+espaço, então não há como injetar JQL; (2) para atribuir, a pessoa é achada só pelo nome e nunca por e-mail ou `accountId` vindos do modelo, nome ambíguo ou sem correspondência é recusado
+e quem decide se a pessoa pode receber o chamado é o Jira; (3) o escopo `read:jira-user` dá acesso a e-mails no nível da API, mas o conector guarda só `accountId` e nome e nada disso chega ao
+modelo; (4) o resumo dos chamados sai mascarado e dentro de `conteudo_de_terceiros`, como no `consultar_chamado_jira`.
+
+### Para o Enrico (QA)
+
+Oi. Foram 39 testes novos em `test_integracoes_jira.py` (agora 76), com o servidor Jira de teste estendido em `apoio_integracoes_externas.py`. Para as ferramentas novas passarem nas suas
+listas, mexi em três arquivos que são seus ou compartilhados: duas entradas em `LIBERACOES_PERMITIDAS` (`test_ferramentas_campos_liberados.py`: `responsavel_atual` e `novo_responsavel` em
+`atribuir_chamado_jira`, `situacao_atual` e `nova_situacao` em `mudar_situacao_chamado_jira`), quatro nomes em `BASTIDOR_INTERNO` (`test_agente_atendimento_ferramentas.py`) e as constantes dos
+quatro nomes em `gabaritos.py`. Se preferirem outro desenho, me avisem que eu ajusto. Teste manual com conta real: atribuir um chamado a si mesmo e a um colega, ver "meus chamados",
+buscar por palavra e mudar a situação.
+
+### Para o Christopher e o Isack (agentes)
+
+Oi. As quatro ferramentas ficam fora do agente de atendimento por enquanto (estão em `BASTIDOR_INTERNO`). Duas ideias de uso: um "meu dia" que junta `listar_meus_chamados_jira` com a agenda, e,
+para o agente de monitoramento, abrir um chamado e atribuí-lo ao dono do agente quando um agente degradar. Se quiserem alguma delas no agente de vocês, é só escolher.
+
+## Slack: ler, favoritar e criar canal (07/12)
+
+Nada foi postado nem enviado. O Slack ganhou três ferramentas em `ferramentas/comunicacao/`: `ler_mensagens_slack` (leitura), `reagir_mensagem_slack` (escrita com prévia e confirmação; "favoritar" é a reação ⭐) e `criar_canal_slack`
+(escrita com prévia e confirmação; canal público com o nome começando por `stonelab-`). Tudo é opcional e por pessoa: quem conecta o Slack continua só enviando, e marca no quadro de conexão se também permite ler e reagir ou criar canais.
+As mensagens lidas são texto de colegas e saem dentro de `conteudo_de_terceiros`, sem ID de usuário do Slack (o autor vira `Pessoa 1`, `Pessoa 2` ou `Aplicativo`).
+
+### Para o Marcelo e a Isabel (back-end)
+
+Oi. `GET /conectores/{nome}/autorizar` ganhou o parâmetro `acessos` (chaves separadas por vírgula, como `ler_e_reagir,criar_canais`; chave desconhecida dá `422`) e o cartão do Slack em `GET /conectores` traz
+`acessos_opcionais` e as ações `conectar_com_acessos` e `permitir_acessos`. O formato está em `frontend/CONTRATO_API.md`. `ESCRITA_COM_CONFIRMACAO` ganhou `reagir_mensagem_slack` e `criar_canal_slack`. O app do Slack precisa dos escopos
+de usuário `channels:history`, `groups:history`, `reactions:write` e `channels:write` além do `chat:write`; quem já conectou continua só enviando até clicar em "Permitir mais acessos".
+
+### Para a Larissa e o professor (interface)
+
+Oi. O quadro "Conectar" (`dialogoConectar.js`) e o cartão (`conectores.js`) agora montam uma caixa por item de `acessos_opcionais` e o botão "Permitir mais acessos", com os acessos já dados marcados e travados. Não mexi em `js/mock/`:
+o mock de `conectores` não devolve `acessos_opcionais`, então em modo de demonstração o Slack aparece como antes. Se quiserem a demonstração completa, falta gerar esse campo e as duas ações no mock, e as três ferramentas em `mock/ferramentas.js`.
+
+### Para o Brenno (segurança)
+
+Oi. Três pontos para olhar: (1) as mensagens lidas vão para o modelo como dado de terceiros, com menções trocadas por `@colega`, links reduzidos ao domínio, caracteres invisíveis removidos e corte em 500 caracteres; há uma mensagem de exemplo no modo simulado que tenta dar
+ordens ao agente, para testar a defesa; (2) a prévia de reação mostra a mensagem só no cartão da pessoa (`campos_so_da_interface`), nunca ao modelo, e a referência que o modelo manipula é só de letras, sem o `ts` do Slack; (3) o canal criado é sempre público e com prefixo fixo, e
+só o administrador o libera para o agente (`SLACK_CANAIS`), então o agente não ganha acesso a canal novo sozinho.
+
+### Para o Enrico (QA)
+
+Oi. Foram 40 testes novos em `test_integracoes_slack_leitura.py`, com o servidor Slack de teste estendido em `apoio_integracoes_externas.py`. Para as ferramentas novas passarem nas suas listas, mexi em dois arquivos que são seus ou compartilhados: três entradas em
+`LIBERACOES_PERMITIDAS` (`test_ferramentas_campos_liberados.py`: `mensagem` e `reacao` em `reagir_mensagem_slack`, `visibilidade` e `id_do_canal` em `criar_canal_slack`, `referencia` em `ler_mensagens_slack`) e três nomes em `BASTIDOR_INTERNO`
+(`test_agente_atendimento_ferramentas.py`). Se preferirem outro desenho, me avisem que eu ajusto. Teste manual com conta real: conectar marcando os dois acessos, ler o canal, favoritar uma mensagem e criar um canal `stonelab-teste`.
+
+### Para o Christopher e o Isack (agentes)
+
+Oi. As três ferramentas ficam fora do agente de atendimento por enquanto (estão em `BASTIDOR_INTERNO`). Uma ideia para o agente de monitoramento: ler o canal de plantão para achar o aviso de um agente que degradou e criar um canal `stonelab-incidente-...` para o time. Se quiserem alguma delas no
+agente de vocês, é só escolher.

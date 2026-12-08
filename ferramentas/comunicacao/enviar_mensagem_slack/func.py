@@ -13,7 +13,7 @@ from ferramentas.mensagens_internas import (
     assinado,
     com_rotulo,
     escolher_da_lista,
-    exigir_integracao,
+    exigir_conta,
     liberados_para_o_agente,
     texto_mascarado,
 )
@@ -44,7 +44,7 @@ class EnviarMensagemSlack(FerramentaComConfirmacao):
         return liberados_para_o_agente(SLACK, "Canais", SLACK.apelidos())
 
     def montar(self, argumentos, usuario):
-        exigir_integracao(SLACK)
+        exigir_conta(SLACK, usuario)
         canal = escolher_da_lista(argumentos["canal"], SLACK.apelidos(), "Canal")
         texto = assinado(texto_mascarado(argumentos["texto"], "O texto"), usuario)
         conteudo = {"canal": canal, "texto": texto}
@@ -55,7 +55,7 @@ class EnviarMensagemSlack(FerramentaComConfirmacao):
         fonte = _fonte()
         try:
             # O `ts` do Slack não volta: não serve a quem confirmou, e a máscara o leria como número de cartão.
-            SLACK.publicar(conteudo["canal"], conteudo["texto"])
+            SLACK.publicar(usuario.id_usuario, conteudo["canal"], conteudo["texto"])
         except DestinoNaoPermitido:  # o canal saiu da lista do .env depois da prévia
             raise ErroFerramenta("parametro_invalido", "Esse canal não está mais liberado. Nada foi enviado.") from None
         return {"canal": conteudo["canal"], "fonte": fonte}

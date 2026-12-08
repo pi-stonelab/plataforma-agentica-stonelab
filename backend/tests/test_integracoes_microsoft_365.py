@@ -125,7 +125,7 @@ def test_o_endereco_de_autorizacao_vai_ao_diretorio_da_empresa_com_leitura_e_off
     partes = urlsplit(url)
     consulta = {k: v[0] for k, v in parse_qs(partes.query).items()}
     assert partes.path == "/oauth2/v2.0/authorize" and consulta["code_challenge_method"] == "S256"
-    assert set(consulta["scope"].split()) == {"Calendars.Read", "Files.Read", "offline_access"}
+    assert set(consulta["scope"].split()) == {"Calendars.Read", "Files.Read", "offline_access", "openid", "email"}
     assert consulta["response_mode"] == "query" and consulta["prompt"] == "select_account"
     assert MICROSOFT_CLIENT_SECRET not in url
 
@@ -141,13 +141,15 @@ def test_em_producao_o_endereco_inclui_o_tenant(monkeypatch):
 
 def test_escrita_pede_as_permissoes_de_escrita_sem_nenhuma_all(servidor):
     escopos = set(parse_qs(urlsplit(MICROSOFT.autorizar(ANA_ID, com_escrita=True)).query)["scope"][0].split())
-    assert escopos == {"Calendars.Read", "Files.Read", "Calendars.ReadWrite", "Files.ReadWrite", "offline_access"}
+    assert escopos == {
+        "Calendars.Read", "Files.Read", "Calendars.ReadWrite", "Files.ReadWrite", "offline_access", "openid", "email",
+    }
     assert not any(e.endswith(".All") for e in escopos)
 
 
 def test_os_escopos_devolvidos_com_o_prefixo_do_graph_sao_normalizados(servidor):
     credencial = ligar_conta(servidor[1])
-    assert credencial.escopos == {"Calendars.Read", "Files.Read"}
+    assert credencial.escopos == {"Calendars.Read", "Files.Read", "openid", "email"}
     assert credencial.refresh_token and credencial.valida()
 
 

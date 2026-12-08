@@ -11,7 +11,7 @@ Agenda, planilhas, documentos e arquivos do próprio funcionário (Google ou Mic
 - Tudo aqui é da conta do próprio funcionário, nunca de outra pessoa. As que escrevem na agenda ou numa planilha
   (`criar_evento_agenda`, `adicionar_linha_planilha`, `criar_planilha`) só montam a prévia: quem confirma é o
   funcionário, na tela. `entregar_arquivo` só gera o arquivo para ele baixar.
-- Se a mensagem disser que a conta não está ligada, avise o funcionário para conectá-la na tela de integrações.
+- Se a mensagem disser que a conta não está ligada, avise o funcionário para conectá-la em Conectores.
 - Use só as que aparecem na lista abaixo: as outras não estão liberadas para você.
 
 ## Ferramentas

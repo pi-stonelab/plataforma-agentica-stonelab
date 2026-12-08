@@ -10,7 +10,10 @@ Preencher o `MICROSOFT_CLIENT_ID` liga a integração; `MICROSOFT_MODO` força `
 Permissões delegadas (a pessoa só concede o que a ferramenta usa; escrita só pedida à parte):
 - leitura: `Calendars.Read` (eventos) e `Files.Read` (buscar arquivos, ler planilha Excel e ler documento Word);
 - escrita: `Calendars.ReadWrite` (criar evento) e `Files.ReadWrite` (criar planilha e adicionar linha);
-- `offline_access`, sempre: sem ele a Microsoft não devolve o token de renovação.
+- envio de e-mail: `Mail.Send` (só enviar; nenhuma ferramenta lê a caixa da pessoa);
+- `offline_access`, sempre: sem ele a Microsoft não devolve o token de renovação; `openid` e `email`, só para mostrar
+  qual conta foi ligada.
+Em Conectores, cada serviço (Outlook, Calendário, OneDrive) pede só as permissões dele (`contas.py`).
 Nenhuma permissão `.All`: o app só enxerga o que a própria pessoa enxerga.
 
 Pedidos (Microsoft Graph v1.0; https://learn.microsoft.com/graph/api/resources/event e /resources/excel):
@@ -26,6 +29,8 @@ Pedidos (Microsoft Graph v1.0; https://learn.microsoft.com/graph/api/resources/e
 - PUT   me/drive/root:/{nome}.xlsx:/content?@microsoft.graph.conflictBehavior=rename   (planilha nova; nunca sobrescreve)
 - GET   me/drive/items/{id}/content   → 302 para o endereço de download em outro domínio (sharepoint.com, 1drv.com);
   o redirecionamento é seguido sem o token e só para esses domínios; o `.docx` é lido por `formatos.ler_docx`.
+- POST  me/sendMail   (Content-Type text/plain, corpo = a mensagem RFC 822 em base64)   → 202, sem corpo
+  O envio do `enviar_email`: a mesma mensagem que o Gmail e o SMTP recebem, montada por `email_smtp.montar`.
 - 403 do Graph: `classificar_recusa` separa permissão do app, item sem acesso e limite de pedidos.
 - A Microsoft não tem endereço de revogação do token de renovação: "desligar" apaga a conta daqui, e a pessoa revoga o
   app em myaccount.microsoft.com se quiser tirar o consentimento.
@@ -34,6 +39,7 @@ Não foi possível testar contra o serviço de verdade nesta etapa (sem conta ne
 `python -m ferramentas.integracoes testar microsoft_365` confere o app do .env e o README diz o que o Pedro deve conferir.
 """
 
+import base64
 import os
 import re
 from datetime import UTC, date, datetime, time, timedelta
@@ -60,9 +66,10 @@ CALENDARIO_LEITURA = "Calendars.Read"
 CALENDARIO_ESCRITA = "Calendars.ReadWrite"
 ARQUIVOS_LEITURA = "Files.Read"
 ARQUIVOS_ESCRITA = "Files.ReadWrite"
+EMAIL_ENVIO = "Mail.Send"
 ESCOPOS_DE_LEITURA = frozenset({CALENDARIO_LEITURA, ARQUIVOS_LEITURA})
 ESCOPOS_DE_ESCRITA = frozenset({CALENDARIO_ESCRITA, ARQUIVOS_ESCRITA})
-ESCOPOS_SEMPRE = ("offline_access",)
+ESCOPOS_SEMPRE = ("offline_access", "openid", "email")
 MAIS_AMPLOS = {
     CALENDARIO_LEITURA: (CALENDARIO_ESCRITA,),
     ARQUIVOS_LEITURA: (ARQUIVOS_ESCRITA, "Files.Read.All", "Files.ReadWrite.All"),
@@ -88,6 +95,11 @@ CARACTERES_PROIBIDOS_NO_NOME = re.compile(r'[\x00-\x1f"*:<>?/\\|#%~&{}]')
 TAMANHO_DO_NOME_DO_ARQUIVO = 100
 NOME_PADRAO_DO_ARQUIVO = "Planilha"
 PADRAO_DE_FRACAO = re.compile(r"\.[0-9]+")
+MENSAGEM_SEM_CAIXA_DE_EMAIL = (
+    "A conta Microsoft conectada não tem uma caixa de e-mail do Outlook para enviar. Conecte uma conta "
+    "Outlook ou Hotmail em Conectores, ou escolha outra forma de envio. Nada foi enviado."
+)
+STATUS_DE_ENVIO_ACEITO = 202  # o Graph aceita o e-mail para entrega e responde sem corpo
 
 
 def _codigo_do_erro(recusa):
@@ -135,6 +147,7 @@ class ConectorMicrosoft365(ConectorDeEscritorio):
     )
     escopos_de_leitura = ESCOPOS_DE_LEITURA
     escopos_de_escrita = ESCOPOS_DE_ESCRITA
+    escopo_de_envio = EMAIL_ENVIO
     mais_amplos = MAIS_AMPLOS
     fonte_real = "Microsoft 365"
     fonte_simulada = "Microsoft 365 simulado (modo de demonstração): nada disto existe numa conta Microsoft de verdade"
@@ -196,7 +209,7 @@ class ConectorMicrosoft365(ConectorDeEscritorio):
             parametros_da_autorizacao={"response_mode": "query", "prompt": "select_account"},
             escopos_sempre=ESCOPOS_SEMPRE,
             mais_amplos=MAIS_AMPLOS,
-            escopos_de_escrita=ESCOPOS_DE_ESCRITA,
+            escopos_de_escrita=ESCOPOS_DE_ESCRITA | {EMAIL_ENVIO},
             prefixo_dos_escopos=PREFIXO_DOS_ESCOPOS,
         )
 
@@ -446,6 +459,21 @@ class ConectorMicrosoft365(ConectorDeEscritorio):
         if not isinstance(id_arquivo, str) or not isinstance(link, str) or not link.startswith("https://"):
             raise EfeitoIncerto()  # a planilha pode ter sido criada: a resposta não diz qual
         return {"id_arquivo": id_arquivo, "titulo": titulo, "link": link}
+
+    def enviar_email_real(self, ambiente, id_usuario, mime):
+        """Envia a mensagem (RFC 822, em bytes) pela conta Outlook da pessoa. O Graph responde 202 sem corpo."""
+        url = montar_url(self._urls(ambiente)["graph"], "me", "sendMail")
+        resposta = self._pedir_da_pessoa(
+            ambiente, id_usuario, "email", {EMAIL_ENVIO}, "POST", url,
+            conteudo=base64.b64encode(mime), cabecalhos={"Content-Type": "text/plain"},
+        )
+        if resposta.status == 404:  # o cliente HTTP devolve o 404 sem erro: sem caixa do Outlook, nada saiu
+            raise ErroFerramenta("integracao_indisponivel", MENSAGEM_SEM_CAIXA_DE_EMAIL)
+        if resposta.status != STATUS_DE_ENVIO_ACEITO:
+            raise EfeitoIncerto()  # a Microsoft respondeu algo que não confirma o envio
+
+    def mensagens_pessoais_real(self, ambiente, id_usuario, consulta, limite):
+        raise ErroFerramenta("integracao_indisponivel", "A leitura de e-mails do Outlook ainda não está disponível.")
 
     def documento_real(self, ambiente, id_usuario, id_arquivo, limite):
         titulo, tamanho = self._item(ambiente, id_usuario, id_arquivo, "documento", ARQUIVOS_LEITURA)

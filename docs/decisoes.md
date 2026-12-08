@@ -5,7 +5,7 @@ quê e onde está no código. Serve a quem chega depois e precisa saber se uma r
 
 Como ler:
 
-- "Quem" diz de quem foi a decisão. D1 a D10 e H1 a H5 são do Pedro (H é a sigla das cinco decisões da noite de 11/11 que não estão no PLANO). O1 a O13 foram tomadas pelo orquestrador (o Claude que
+- "Quem" diz de quem foi a decisão. K1 a K12 estão no plano que o Pedro aprovou em 04/12; K13 a K22 vieram da implementação e esperam validação. D1 a D10 e H1 a H5 são do Pedro (H é a sigla das cinco decisões da noite de 11/11 que não estão no PLANO). O1 a O13 foram tomadas pelo orquestrador (o Claude que
   coordenou as etapas) a partir da crítica ao plano e estão registradas para o Pedro ver. Nenhum arquivo do projeto
   mostra que o Pedro tenha aprovado as O por escrito, exceto onde a entrada diz o contrário.
 - "Quando" vem do `PLANO.md` v2 ou da data do commit. Uma data marcada "(commit)" foi deduzida do histórico do Git,
@@ -258,7 +258,7 @@ Estas cinco aparecem no pedido de documentação e nos commits. Nenhuma está no
 - Segurança: TLS obrigatório fora do localhost, sem volta para texto puro, com o certificado conferido; remetente fixo;
   um destinatário só, do cadastro; assunto em uma linha (a fase 1 recusa quebra de linha, que injetaria cabeçalho);
   erros e logs só com etapa e tipo. Falha antes do envio diz "nada foi enviado"; queda depois do texto diz que o envio
-  pode ter saído (`base.EfeitoIncerto`), em vez de mentir. `EMAIL_DESTINO_TESTE` manda tudo a um endereço de teste.
+  pode ter saído (`base.EfeitoIncerto`), em vez de mentir. O desvio por `EMAIL_DESTINO_TESTE` existiu e saiu na K29.
 - No código: `ferramentas/email_smtp.py`, `EnviarEmail.efetivar`, `confirmacoes.MENSAGEM_EFEITO_INCERTO`. Testes em
   `test_ferramentas_email_smtp.py`, contra um servidor SMTP em socket local (`apoio_smtp.py`).
 
@@ -524,7 +524,7 @@ Tomadas pelo orquestrador; sem fonte, para o Pedro e o Brenno validarem.
 ### E6. Leitura de e-mail separada do envio, com o relógio de verdade
 - Decisão: `buscar_emails` lê a caixa da plataforma por IMAP numa integração própria (`email_leitura`), não na do
   envio (`email`): outro servidor e outra credencial, e uma queda de um não pausa o outro. Só procura remetentes
-  do cadastro do lojista (mais o `EMAIL_DESTINO_TESTE` da demo), abre a pasta só para leitura e devolve assunto e
+  do cadastro do lojista, abre a pasta só para leitura e devolve assunto e
   trecho juntos no campo `texto` (texto livre mascarado), porque a lista de campos classificados é fechada e
   leitura não libera campo. Numa caixa real, o período padrão conta do dia de verdade (`agora_real`, como a
   cotação na H17); a suíte congela esse relógio no `HOJE_DO_MOCK`.
@@ -852,6 +852,188 @@ Escolhas do fechamento das ferramentas. Todas são do Pedro confirmar; os testes
   própria pessoa baixar, e libera `arquivo` e `formato`.
 - No código: `mock/regras.py` e as fichas em `ferramentas/documentos_e_agenda/*/func.py`.
 
+## Decisões do bloco K: Conectores, a conta de cada pessoa (04/12, K1 a K22)
+
+K1 a K12 estão no plano que o Pedro aprovou em 04/12 (o texto original é `plano-conectores.md`; a numeração D1 a D12 dele virou K1 a K12 aqui, porque D1 a D10 já são
+as decisões do Pedro mais acima). K13 a K22 foram tomadas durante a implementação (etapas A, back-end e ferramentas, e B, interface) e ficam para o Pedro validar.
+Nenhum serviço de fora foi testado de verdade (sem app registrado): os testes usam servidores HTTP locais no formato das APIs.
+
+### K1. Conectar como um app normal
+- Decisão: clicou em Conectar, vai ao login do serviço e volta conectado (OAuth 2.0 com PKCE). Vale para Google, Microsoft, Slack e Jira (Atlassian). Cada serviço precisa de um app registrado com o endereço de retorno; sem ele, o cartão diz "Ainda não configurado pela plataforma".
+- No código: `ferramentas/integracoes/oauth.py`, `contas.py`, `backend/app/rotas/conectores.py`, `frontend/js/telas/conectores.js`.
+
+### K2. Um cartão por serviço, um token por provedor e por pessoa
+- Decisão: Gmail, Google Agenda e Google Drive; Outlook, Calendário e OneDrive; os escopos são somados no mesmo token (consentimento por partes). Desconectar um cartão tira só os escopos dele; sendo o último do provedor, o token é revogado.
+- No código: `contas.py` (`CONTAS`, `desconectar`).
+
+### K3. Menor privilégio
+- Decisão: Gmail e Outlook pedem só o escopo de envio; o SMTP próprio é só envio, sem IMAP. Nenhuma ferramenta lê a caixa pessoal.
+
+### K4. Slack e Jira com a conta da pessoa
+- Decisão: a mensagem e o chamado saem com o nome de quem pediu. `SLACK_CANAIS` e `JIRA_PROJETOS` continuam no `.env` como lista permitida. Quem não conectou recebe "conecte sua conta em Conectores". Saem `JIRA_EMAIL`, `JIRA_TOKEN` e `SLACK_TOKEN`.
+- No código: `integracoes/conta_da_pessoa.py`, `slack/conector.py`, `jira/conector.py`.
+
+### K5. Telegram com o bot da plataforma e o chat da pessoa
+- Decisão: a pessoa vincula o próprio chat por um link para o bot com código de 10 minutos e confere o vínculo; o aviso vai aos chats da lista ou ao apelido `eu`.
+
+### K6. Forma de envio de e-mail por pessoa
+- Decisão: plataforma (SMTP do `.env`, padrão), Gmail, Outlook ou SMTP próprio, salva por pessoa. Se a forma escolhida não está pronta, o envio é recusado com a orientação, sem trocar de forma em silêncio. A tela avisa quando a escolhida perdeu a conta.
+- No código: `integracoes/envio_de_email.py`, `PUT /conectores/preferencias`.
+
+### K7. Destinatário do `enviar_email`
+- Decisão: exatamente um entre contato do lojista, colega do diretório (`id_funcionario`) e endereço digitado (`endereco`). Para quem não é o próprio lojista o texto passa pela máscara e é recusado se citar lojista fora da carteira. Endereço digitado é "externo": o cartão mostra o aviso e a confirmação exige `destinatario_conferido: true` (a rota responde 422 sem isso). Se o texto leva dado sensível, a conferência é digitar o endereço (K29). O e-mail sai sempre ao destinatário da prévia.
+- No código: `comunicacao/enviar_email/func.py`, `confirmacoes.py`, `backend/app/rotas/conversas.py`, `chat.js`.
+
+### K8. Credenciais cifradas no banco
+- Decisão: tabela `credenciais_externas` com os segredos cifrados por Fernet; chave `CHAVE_CREDENCIAIS` do `.env`. Segredo nunca volta para a tela nem vai a log. Sem a chave, as rotas de conectar respondem 503 com a explicação.
+- No código: `backend/app/credenciais_banco.py`, `models.CredencialExterna`.
+
+### K9. Pedidos OAuth e preferência de envio também no banco
+- Decisão: `pedidos_oauth` e `preferencias_de_envio`, pelo mesmo desenho de provedor trocável que `credenciais.usar(...)` já usava.
+
+### K10. SMTP próprio
+- Decisão: testa o login sem enviar antes de salvar; servidor privado ou localhost só com `EMAIL_SMTP_PERMITIR_LOCAL=1` (evita SSRF); portas 465, 587 e 2525; no máximo 5 tentativas a cada 10 minutos por pessoa. Mensagens e logs nunca levam host, usuário, senha nem endereço.
+- No código: `integracoes/email/smtp_proprio.py`.
+
+### K11. Perfis
+- Decisão: `GestorDeAcessos` recebe 403 em tudo; `AdminGlobal` e `Auditor` veem só as seções da plataforma e dos sistemas internos e não ligam contas.
+
+### K12. Auditoria
+- Decisão: autorizar, conectar, recusar, desconectar, configurar o SMTP, escolher a forma de envio e vincular o Telegram entram na auditoria, sem segredo.
+
+### K13. Gmail e Outlook não têm modo de demonstração
+- Decisão: o simulado não tem caixa de e-mail de verdade, então em modo simulado esses dois cartões ficam "não configurado" em vez de fingir que conectaram.
+- No código: `contas.Conta.so_real`.
+
+### K14. O retorno do OAuth leva só um nome ou um código
+- Decisão: o redirecionamento final é `FRONT_URL/#/conectores?conectado=<conta>` ou `?erro=<código>`, com códigos fixos (`recusado`, `erro_do_provedor`, `pedido_invalido`, `autorizacao_recusada`, `configuracao`, `servico_indisponivel`, `indisponivel`, `site_nao_encontrado`). Nada de token, e-mail ou texto do serviço na URL. O front troca cada código por uma frase em português e limpa a URL.
+
+### K15. Ferramentas liberadas contam o acesso da conta
+- Decisão: a contagem "N ferramentas liberadas" de cada cartão só inclui as de escrita se a conta tem o acesso de escrita; cartão sem conta não libera nenhuma.
+- No código: `contas.ferramentas_usaveis`.
+
+### K16. A Atlassian responde 403 a um pedido recusado
+- Decisão: um 403 com código de erro OAuth (`invalid_grant`) na troca de código é tratado como pedido recusado (volta com `erro=autorizacao_recusada`), e não como credencial da plataforma inválida.
+- No código: `oauth._pedir_token`, `jira/conector.testar_app`.
+
+### K17. Slack com app errado vira "configuração"
+- Decisão: `invalid_client` e semelhantes na troca de código viram `erro=configuracao` (a administração conserta), e não `servico_indisponivel` (tentar de novo não adianta).
+- No código: `slack/conector.py` (`ERROS_DO_APP`).
+
+### K18. O SMTP não ecoa o que foi digitado
+- Decisão: o corpo de `POST /conectores/smtp` é conferido à mão, porque o erro padrão do FastAPI devolveria os campos (a senha) na resposta 422.
+
+### K19. Desconectar não muda a forma de envio escolhida
+- Decisão: seguindo K6, a preferência continua mesmo sem a conta; a tela mostra o aviso e deixa a pessoa escolher outra forma.
+
+### K20. Interface: diálogo acessível e senha só no campo
+- Decisão: o formulário do SMTP é um diálogo com foco preso, Esc fecha, foco volta ao botão de origem e o resto da página fica inerte; o campo de senha é limpo a cada tentativa e a senha não vai para estado, URL, `localStorage` nem mensagem de erro.
+- No código: `frontend/js/telas/dialogo.js`, `dialogoSmtp.js`.
+
+### K21. O mock do front espelha o back-end sem tocar no catálogo
+- Decisão: o mock de Conectores (`js/mock/conectores.js`) responde nos mesmos formatos, com contas `.test`. A cópia do catálogo (`js/mock/ferramentas.js`, 41 fichas) não foi regenerada: o catálogo real tem 59 e várias ferramentas foram renomeadas por outras frentes, o que muda o motor do mock. Fica para um PR próprio.
+
+### K22. Conectores e a LGPD
+- Decisão: a tela e a API só trazem o nome da conta (e-mail ou rótulo) e o que ela permite; o e-mail da conta aparece só para a própria pessoa; nenhum segredo, token ou conteúdo de e-mail entra em log, auditoria, mensagem de erro ou URL. Dados de demonstração só em domínios `.example` e `.test`.
+
+### K23. SMTP próprio: o domínio do e-mail escolhe o servidor
+A tela pedia servidor, porta e segurança, termos que um usuário leigo não conhece. Agora a pessoa informa só o e-mail e a
+senha de app: `smtp_proprio.PROVEDORES` (Gmail, Yahoo, iCloud) traz servidor, porta e segurança pelo domínio, e a
+"Configuração avançada" (servidor, porta, segurança) abre sempre fechada. Para domínio fora da lista, como o e-mail de
+uma empresa, ela continua fechada e uma dica manda abri-la; só se a pessoa enviar sem servidor a tela a abre e pede o
+servidor (pedido do Pedro, 06/12). A lista de domínios sai em `GET /conectores` (`provedores_smtp`) sem servidor nem porta, para a tela
+reconhecer o provedor sem uma rota com o e-mail na URL. Servidor informado vale mais que o domínio.
+
+### K24. Outlook e Hotmail não entram no SMTP com senha
+A Microsoft desligou a senha, a de app também, no SMTP das contas pessoais em 16/09/2024 (erro 5.7.139). Esses domínios
+ficam na tabela só para recusar com a orientação "use o conector Outlook" (OAuth). Contas de trabalho do Microsoft 365
+também perdem o SMTP com senha no fim de 2026. Não testado contra os servidores reais de Yahoo e iCloud: só o Gmail está
+previsto no teste do KAN-89.
+
+### K25. Senha de app com passo a passo na própria janela
+O link "Como gerar a senha de app" troca o formulário por um passo a passo do provedor do e-mail digitado
+(`frontend/js/telas/tutoriaisSmtp.js`), com botão para a página oficial. Não abre segunda janela: o diálogo prende o foco
+e a tecla Esc fecha o diálogo, e dois empilhados fechariam juntos. Os passos são poucos de propósito (as telas dos
+provedores mudam); a página oficial é a fonte que não envelhece. O Gmail mostra a senha em blocos com espaço: o back-end
+tira os espaços para esse servidor.
+
+### K26. Conectar com a escolha de escrita no mesmo passo
+Antes, "Conectar" pedia só leitura e a escrita vinha à parte (botão "Conectar com escrita" ou "Permitir escrita"), o que
+mandava a pessoa duas vezes ao login do Google. Agora, nos serviços com leitura e escrita (Agenda, Drive, Calendário,
+OneDrive), "Conectar" abre um quadro (`frontend/js/telas/dialogoConectar.js`) com a caixa "Também permitir criar e editar".
+A caixa vem desmarcada: permitir escrita é uma escolha ativa da pessoa (consentimento informado, LGPD) e quem não marca
+conecta só com leitura. Marcada, o pedido segue com `escrita=1`, uma ida só ao serviço. "Permitir escrita" continua no
+cartão para quem quiser depois. Serviços só de envio (Gmail, Outlook, Slack, SMTP, Telegram) vão direto, sem quadro. O
+contrato da API não muda (`conectar_com_escrita` continua em `acoes`; a tela usa a ação para decidir se abre o quadro).
+Cada escrita ainda passa pela confirmação em duas fases no chat. Pedido do Pedro, 06/12.
+
+### K27. Ler a caixa do Gmail é um acesso à parte, que a pessoa escolhe
+- Pergunta: o agente deve poder ler os e-mails da própria pessoa (por exemplo, "o que o financeiro me mandou hoje")? A
+  proposta da Stone cobre ferramentas que agem com a conta de quem pede; não diz nada sobre ler a caixa.
+- Decisão: sim, mas só se a pessoa permitir, em outro consentimento. O cartão do Gmail continua só enviando. "Conectar"
+  abre o quadro com a caixa "Também permitir ler meus e-mails", **desmarcada**; quem não marca não é lido. "Permitir
+  ler e-mails" fica no cartão para quem decidir depois, e desconectar tira o acesso. O escopo é `gmail.readonly`, só
+  leitura (o Google o classifica como restrito: no app em modo de teste funciona para as contas cadastradas; num app
+  "Interno" do Workspace da Stone vale para toda a empresa sem a verificação do Google).
+- Ferramenta: `buscar_emails_gmail` (comunicação, leitura, N1, toda área), categoria nova `caixa_pessoal` em
+  `mock/regras.py`, com o mesmo alcance de `agenda_pessoal`. Só a caixa de entrada, num período de até 31 dias, com
+  remetente e assunto opcionais, até 10 mensagens.
+- LGPD: finalidade única (ajudar a própria pessoa), consentimento ativo e revogável, minimização (um trecho de até
+  1.500 caracteres por e-mail, com CPF, cartão e telefone mascarados, e e-mail grande vem só com o cabeçalho) e a
+  ferramenta não grava conteúdo (o registro de chamadas guarda só metadados, sem texto). O que o agente repetir na
+  conversa fica no histórico do chat, como qualquer resposta. O Gmail recebe só termos validados (`in:inbox`, datas em segundos,
+  `from:` e `subject:` entre aspas, sem operador): texto livre do modelo nunca vira busca.
+- Fica de fora: Outlook (responde "ainda não está disponível"), anexos, responder e apagar. `buscar_emails_gmail` não
+  entra no agente de atendimento (conta pessoal, igual às de agenda e planilhas); a lista é do Christopher e do Isack.
+- Quem reconectou o Google antes desta mudança precisa permitir a leitura de novo: o token não tem o escopo.
+
+### K28. E-mail de terceiro pode esconder ordem para o modelo
+- Pergunta: como impedir que alguém de fora esconda uma instrução no e-mail (texto branco, `display:none`, fonte de 1
+  pixel, comentário HTML) e o agente a obedeça?
+- Decisão, em camadas: (1) o agente só recebe o **texto visível** (`ferramentas/texto_visivel.py`): descarta o que um
+  navegador não mostraria (cor igual ao fundo, tamanho minúsculo, fora da tela, `display:none`, `hidden`, `script`,
+  comentários, caracteres invisíveis) e confere se a parte em texto puro diz o mesmo que o HTML; se havia muito texto
+  escondido, a mensagem traz `aviso` (fora do campo `texto`, que é do remetente) para o agente contar à pessoa; (2) todo
+  conteúdo de terceiro continua embrulhado como dado e passa pela máscara; (3) depois de ler conteúdo de terceiro, a
+  prévia de qualquer envio traz a nota "o assistente leu conteúdo de terceiros, confira o texto e o destino"
+  (`ferramentas/leitura_de_terceiros.py`, janela de 30 minutos por pessoa, só em memória); (4) a confirmação humana
+  continua a defesa principal: nada sai sem a pessoa confirmar.
+- Limites: não há navegador de verdade, então CSS externo e seletores compostos (`.a .b`, `@media`) não são avaliados e
+  a mensagem sai com `aviso` (incerto). Detectar não é provar: por isso as camadas 3 e 4.
+- Fica para o Brenno: a guarda de entrada e saída do modelo (KAN-63) pode usar o `aviso` e a janela de leitura como
+  sinal. A ferramenta não decide o que o modelo faz depois; só diz o que viu.
+
+### K29. O e-mail sai ao destinatário de verdade, com proteções no lugar do desvio
+- Pergunta: como liberar o envio para qualquer endereço sem que um assistente errado ou enganado mande dado de lojista
+  para fora? Até aqui o `EMAIL_DESTINO_TESTE` desviava tudo para um endereço de teste.
+- Decisão: o desvio saiu (código, testes e docs). O e-mail vai sempre ao destinatário que a pessoa vê na prévia. A
+  confirmação em duas fases continua a defesa principal; entram quatro camadas ao redor dela (pedido do Pedro, 06/12):
+  1. **Aviso do que sai.** Para colega e endereço digitado, a prévia diz quantos dados a máscara escondeu (CPF, cartão,
+     telefone, e-mail, outro número), quais lojistas o texto cita e se há valor em reais. O aviso traz tipo e
+     quantidade, nunca o dado.
+  2. **Teto de envios** (`ferramentas/limite_de_envios.py`): 5 e-mails em 10 minutos e 20 por dia, por pessoa. No teto a
+     prévia nem é montada. Se o teto bate entre a prévia e a confirmação, nada sai e a prévia continua. Falha em que
+     nada saiu devolve a vaga; envio incerto (pode ter saído) continua contado. Fica em memória e zera quando o
+     back-end reinicia; com mais de um processo, cada um conta o seu.
+  3. **Digitar o endereço.** Só para endereço digitado, e só quando há o que proteger: o texto tem dado mascarado ou
+     cita lojista, ou o assistente leu conteúdo de terceiros nos últimos 30 minutos (K28). Nesse caso a pessoa digita o
+     endereço do destinatário no lugar de marcar "Conferi o destinatário" (compara sem ligar para maiúscula e espaço
+     nas pontas). Sem dado sensível a caixa continua, para a confirmação não virar tarefa chata.
+  4. **Endereço de exemplo.** Domínio reservado (`.example`, `.test`, `.invalid`, `.localhost`, `example.com`, `.net`,
+     `.org`) avisa que o e-mail não chega a ninguém, mas deixa enviar: os contatos do mock são assim.
+- Não entrou: rodapé "enviado por um assistente de IA".
+- LGPD: o aviso e o teto guardam só contagem e hora, nunca o endereço nem o texto. O dado pessoal já sai mascarado
+  desde a prévia.
+- Contrato: a `Confirmacao` ganha `exige_endereco_digitado` e o corpo da confirmação ganha `endereco_digitado`
+  (`422` se não confere). O que mexe na rota e no cartão do chat é de quem mantém esses arquivos: mensagem pronta em
+  `docs/mensagens-para-o-grupo.md`.
+- Ponto aberto: o gatilho "leu conteúdo de terceiros há pouco" para pedir o endereço digitado foi acrescentado além do
+  que o Pedro pediu (só dado sensível). Se pedir demais, tirar uma linha em `_pede_o_endereco_digitado`
+  (`comunicacao/enviar_email/func.py`).
+- No código: `limite_de_envios.py`, `mascara.contar_mascarados`, `email_smtp.endereco_de_exemplo`, `EnviarEmail`
+  (`montar`, `aviso_da_previa`, `efetivar`), `confirmacoes.conferencia_que_falta`, `rotas/conversas.py`, `chat.js`.
+  Testes em `test_ferramentas_limite_de_envios.py`, `test_ferramentas_enviar_email.py` e `test_conectores_email.py`.
+
 ## Divergências abertas com a KAN-69 (V1 a V14, mais V15 a V18)
 
 A KAN-69 é o catálogo de casos de teste do Pedro no Jira. As divergências estão em `pesquisa/kan69_testes.md` §5, que
@@ -962,6 +1144,10 @@ Cada uma tem o que o código faz hoje. Nenhuma está na fonte; quem decide está
 - H15. `listar_meus_chamados` fica fora do agente de atendimento até o Christopher e o Isack decidirem (KAN-55).
 - H16. Dev 23: validar o domínio da conta conectada e o tenant da Microsoft dependem de um app real e são itens do `.env`
   do Pedro.
+
+- H17. Slack ampliado (ler, reagir, criar canal), tudo opcional e por pessoa. "Favoritar" é a reação ⭐ porque `stars.*` não tem
+  efeito visível desde 2023. Canal criado é público e começa com `stonelab-`; o administrador o libera em `SLACK_CANAIS`. As três
+  ferramentas ficaram em `BASTIDOR_INTERNO`, fora do agente de atendimento (Pedro; QA e agentes podem rever).
 
 Sugestões de ferramenta só registradas, sem código (precisam de decisão de negócio): `alterar_conta_recebimento` (N2,
 §6.6), `reatribuir_chamado`, `isentar_tarifa` com alçada, `contestar_devolucao_pix`, reter e liberar valor, e prévia em
