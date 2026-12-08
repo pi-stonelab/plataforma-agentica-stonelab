@@ -8,7 +8,7 @@ httpx==0.28.1
 PyJWT==2.15.1
 bcrypt==5.0.0
 # Leitura de PDF anexado no chat (ferramentas/integracoes/formatos.py); sem ele, PDF vira integracao_indisponivel.
-pypdf==7.1.1
+pypdf==7.2.0
 # Cifra (Fernet) das contas externas que cada pessoa liga em Conectores (backend/app/credenciais_banco.py).
 cryptography==51.0.1
 
