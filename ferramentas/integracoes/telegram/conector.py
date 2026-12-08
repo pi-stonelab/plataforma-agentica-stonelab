@@ -26,7 +26,7 @@ Pedidos (documentação oficial: https://core.telegram.org/bots/api#sendmessage 
                                  → {"ok": true, "result": {"message_id": 123, ...}}
 - GET  /bot<token>/getMe        → {"ok": true, "result": {"is_bot": true, "username": ...}}   (só o `testar`)
 - GET  /bot<token>/getChat?chat_id=...  → {"ok": true, "result": {"id": ..., "title": ...}}   (só o `testar`)
-- GET  /bot<token>/getUpdates?limit=100&allowed_updates=["message"]                         (só o `conferir`)
+- GET  /bot<token>/getUpdates?limit=100&allowed_updates=["message"][&offset=N]              (só o `conferir`)
                                  → {"ok": true, "result": [{"update_id": 1, "message": {"text": "/start CODIGO",
                                     "chat": {"id": 42, "type": "private", "first_name": "..."}}}]}
 Erros: {"ok": false, "error_code": 400, "description": "Bad Request: chat not found"}; 401 token inválido;
@@ -59,6 +59,7 @@ APELIDO_DO_PROPRIO_CHAT = "eu"
 ROTULO_DO_PROPRIO_CHAT = "o seu chat com o bot"
 VALIDADE_DO_CODIGO = timedelta(minutes=10)
 LIMITE_DE_MENSAGENS = 100  # o máximo que o `getUpdates` entrega de uma vez
+PAGINAS_POR_CONFERENCIA = 5  # até 500 mensagens por conferência; a última chamada confirma o lote anterior
 MENSAGEM_SEM_VINCULO = (
     "A conta Telegram desta pessoa não está vinculada. Avise o usuário para vincular o Telegram em Conectores e não"
     " tente de novo."
@@ -196,33 +197,57 @@ class ConectorTelegram(Conector):
         codigo = oauth.pedidos().guardar(oauth.PedidoPendente(id_usuario, self.nome, frozenset(), "", expira_em, self.nome))
         return Vinculo(f"https://t.me/{bot}?start={codigo}", expira_em)
 
-    def conferir(self, id_usuario, ambiente=os.environ):
-        """Procura nas mensagens do bot o `/start <código>` desta pessoa e, se achar, guarda o chat dela. Devolve True
-        se o chat ficou vinculado (agora ou antes), False se o código ainda não chegou."""
+    def conferir(self, id_usuario, ambiente=os.environ, antes_de_guardar=None):
+        """Lê as mensagens novas do bot, vincula o chat de cada `/start <código>` válido a quem gerou o código e
+        devolve True se o chat de `id_usuario` está vinculado (agora ou antes), False se o código ainda não chegou.
+
+        O `/start` de qualquer pessoa é tratado aqui, não só o de `id_usuario`: o código é secreto, de uso único e de
+        quem o gerou, então vincular o chat ao dono é o mesmo que o `conferir` dele faria. Por isso dá para confirmar
+        o lote ao Telegram (`offset` = último `update_id` + 1) sem perder o código de ninguém. Sem confirmar, o
+        `getUpdates` devolveria sempre as 100 mais antigas e o `/start` de quem chegasse depois nunca apareceria.
+
+        `antes_de_guardar(id_do_dono)` roda antes de guardar cada vínculo (a auditoria): se levantar, nada é guardado."""
         self._ligado(ambiente)
         url = self._url_do_metodo(ambiente, "getUpdates")
-        parametros = {"limit": LIMITE_DE_MENSAGENS, "allowed_updates": json.dumps(["message"])}
-        dados = self.chamar("conferir", lambda: cliente_http.pedir("GET", url, parametros=parametros).dados)
-        atualizacoes = dados.get("result") if isinstance(dados, dict) and dados.get("ok") is True else None
-        if not isinstance(atualizacoes, list):
-            raise RespostaInvalida("resposta fora do formato")
-        for atualizacao in atualizacoes:
-            mensagem = atualizacao.get("message") if isinstance(atualizacao, dict) else None
-            chat = mensagem.get("chat") if isinstance(mensagem, dict) else None
-            texto = mensagem.get("text") if isinstance(mensagem, dict) else None
-            achado = PADRAO_INICIO.fullmatch(texto) if isinstance(texto, str) else None
-            if not (achado and isinstance(chat, dict) and chat.get("type") == "private"):
-                continue
-            id_do_chat = chat.get("id")
-            if type(id_do_chat) is not int or oauth.pedidos().retirar(achado.group(1), self.nome, id_usuario) is None:
-                continue  # o código é de outra pessoa (continua valendo para ela), vencido ou já usado
-            nome = chat.get("first_name")
-            conta = nome[:60] if isinstance(nome, str) and nome.isprintable() and nome else "Telegram"
-            credenciais.provedor().guardar(
-                id_usuario, self.nome, credenciais.Credencial.sem_token(conta=conta, extras={"chat_id": str(id_do_chat)})
-            )
-            return True
+        deslocamento = None
+        for _ in range(PAGINAS_POR_CONFERENCIA):
+            parametros = {"limit": LIMITE_DE_MENSAGENS, "allowed_updates": json.dumps(["message"])}
+            if deslocamento is not None:
+                parametros["offset"] = deslocamento  # confirma ao Telegram tudo antes dele: sai da fila
+            dados = self.chamar("conferir", lambda p=parametros: cliente_http.pedir("GET", url, parametros=p).dados)
+            atualizacoes = dados.get("result") if isinstance(dados, dict) and dados.get("ok") is True else None
+            if not isinstance(atualizacoes, list):
+                raise RespostaInvalida("resposta fora do formato")
+            numeros = [a.get("update_id") for a in atualizacoes if isinstance(a, dict)]
+            numeros = [n for n in numeros if type(n) is int]
+            for atualizacao in atualizacoes:
+                self._vincular_do_inicio(atualizacao, antes_de_guardar)
+            if not numeros:
+                break
+            deslocamento = max(numeros) + 1
         return self.chat_vinculado(id_usuario) is not None
+
+    def _vincular_do_inicio(self, atualizacao, antes_de_guardar=None):
+        """Se a mensagem é um `/start <código>` válido num chat privado, guarda o chat para o dono do código."""
+        mensagem = atualizacao.get("message") if isinstance(atualizacao, dict) else None
+        chat = mensagem.get("chat") if isinstance(mensagem, dict) else None
+        texto = mensagem.get("text") if isinstance(mensagem, dict) else None
+        achado = PADRAO_INICIO.fullmatch(texto) if isinstance(texto, str) else None
+        if not (achado and isinstance(chat, dict) and chat.get("type") == "private"):
+            return
+        id_do_chat = chat.get("id")
+        if type(id_do_chat) is not int:
+            return
+        pedido = oauth.pedidos().retirar(achado.group(1), self.nome)
+        if pedido is None:
+            return  # vencido, já usado ou de outro serviço
+        nome = chat.get("first_name")
+        conta = nome[:60] if isinstance(nome, str) and nome.isprintable() and nome else "Telegram"
+        if antes_de_guardar is not None:
+            antes_de_guardar(pedido.id_usuario)
+        credenciais.provedor().guardar(
+            pedido.id_usuario, self.nome, credenciais.Credencial.sem_token(conta=conta, extras={"chat_id": str(id_do_chat)})
+        )
 
     def enviar(self, id_usuario, apelido, texto, ambiente=os.environ):
         """Manda `texto` ao chat do `apelido` (um da lista, ou `eu`: o chat de `id_usuario`) e devolve o id da mensagem."""

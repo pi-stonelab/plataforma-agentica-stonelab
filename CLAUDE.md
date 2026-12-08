@@ -132,6 +132,9 @@ Decisões tomadas:
 | `mensagens` | conversa, autor (usuario/agente), texto, tipo (final/pergunta), trajetoria (JSONB), criada_em |
 | `execucoes_ferramenta` | campos de `governanca.CAMPOS_REGISTRO` (nunca argumentos nem dados) |
 | `uso_modelo` | usuario, conversa, tokens de entrada e saída, latência, custo simulado |
+| `credenciais_externas` | id_usuario, servico, escopos (JSONB), expira_em, segredos (cifrados): a conta de cada pessoa ligada em Conectores |
+| `pedidos_oauth` | estado_resumo (hash do `state`), id_usuario, servico, escopos, verificador PKCE (cifrado), conta, criado_em, expira_em |
+| `preferencias_de_envio` | id_usuario, rota (por onde o `enviar_email` sai), atualizada_em |
 | `clientes`, `transacoes` | **não criar**: os dados sintéticos moram no banco de `mock/` (10 tabelas próprias, `MOCK_DATABASE_URL`), criado por `python -m mock.gerar` |
 
 Nota: cargo e carteiras do funcionário vêm do diretório do mock (`buscar_funcionario`). Se `usuarios` guardar cópia, as duas fontes podem divergir. Decidir com Isabel (SEM FONTE). Nome e e-mail reais de colega só se forem necessários (LGPD, mínimo de dados).

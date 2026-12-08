@@ -23,6 +23,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from fastapi.responses import RedirectResponse
 from ferramentas import catalogo
+from ferramentas.base import ErroFerramenta
 from ferramentas.integracoes import cliente_http, contas, envio_de_email, oauth, registro
 from ferramentas.integracoes.telegram.conector import CONECTOR as TELEGRAM
 from pydantic import BaseModel, ConfigDict
@@ -197,17 +198,20 @@ def retorno_da_autorizacao(
         if pedido is not None:
             _auditar(_conta_de_auditoria(sessao, pedido.id_usuario), "conectores.recusar", provedor, permitido=False)
         return _voltar(erro="recusado" if error == "access_denied" else "erro_do_provedor")
+
+    def auditar_antes(id_funcionario: str, nome_da_conta: str) -> None:  # sem auditoria, o token não é guardado
+        _auditar(_conta_de_auditoria(sessao, id_funcionario), "conectores.conectar", nome_da_conta)
+
     try:
-        id_usuario, nome = contas.concluir_retorno(registro.conector(provedor), state, code)
+        _, nome = contas.concluir_retorno(registro.conector(provedor), state, code, antes_de_guardar=auditar_antes)
     except oauth.AutorizacaoRecusada as erro:
         return _voltar(erro=erro.codigo)
     except cliente_http.CredencialRecusada:
         return _voltar(erro="configuracao")
     except (ConnectionError, TimeoutError):
         return _voltar(erro="servico_indisponivel")
-    if nome is None:
-        return _voltar(erro="pedido_invalido")
-    _auditar(_conta_de_auditoria(sessao, id_usuario), "conectores.conectar", nome)
+    except ErroFerramenta:  # o serviço recusou um passo depois da troca do código (ex.: o site do Jira)
+        return _voltar(erro="erro_do_provedor")
     return _voltar(conectado=nome)
 
 
@@ -253,11 +257,11 @@ def autorizar_conta(
         and set(escolhidos) <= ja_permitidos
     ):
         raise HTTPException(status.HTTP_409_CONFLICT, detail=MENSAGEM_JA_CONECTADA)
+    _auditar(acesso.conta.id, "conectores.autorizar", conta.nome)  # antes da ação: falhou, nada acontece
     try:
         url = contas.autorizar(id_usuario, conta, escrita, leitura_de_emails, escolhidos)
     except ConnectionError:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=MENSAGEM_NAO_LIBERADO) from None
-    _auditar(acesso.conta.id, "conectores.autorizar", conta.nome)
     return {"url": url}
 
 
@@ -267,9 +271,10 @@ def desconectar_conta(nome: str, acesso: AcessoAtual) -> dict:
     id_usuario = _id_da_pessoa(acesso)
     conta = _conta(nome)
     _exigir_armazenamento()
-    if not contas.desconectar(id_usuario, conta):
+    if not contas.tem_algo_para_desconectar(id_usuario, conta):
         raise HTTPException(status.HTTP_409_CONFLICT, detail=MENSAGEM_NAO_CONECTADA)
-    _auditar(acesso.conta.id, "conectores.desconectar", conta.nome)
+    _auditar(acesso.conta.id, "conectores.desconectar", conta.nome)  # antes da ação: falhou, nada acontece
+    contas.desconectar(id_usuario, conta)
     return {"nome": conta.nome, "estado": contas.estado(id_usuario, conta)}
 
 
@@ -279,10 +284,13 @@ def configurar_smtp(acesso: AcessoAtual, corpo: Annotated[dict, Body()]) -> dict
     id_usuario = _id_da_pessoa(acesso)
     _exigir_armazenamento()
     try:
-        remetente = smtp_proprio.salvar(id_usuario, _dados_do_smtp(corpo))
+        remetente = smtp_proprio.salvar(
+            id_usuario,
+            _dados_do_smtp(corpo),
+            antes_de_guardar=lambda: _auditar(acesso.conta.id, "conectores.configurar", smtp_proprio.NOME),
+        )
     except smtp_proprio.RecusaDoSmtp as recusa:
         raise HTTPException(recusa.status, detail=recusa.mensagem) from None
-    _auditar(acesso.conta.id, "conectores.configurar", smtp_proprio.NOME)
     return {"nome": smtp_proprio.NOME, "estado": contas.CONECTADO, "conta": remetente}
 
 
@@ -320,8 +328,8 @@ def definir_preferencias(acesso: AcessoAtual, corpo: Preferencias) -> dict:
     _exigir_armazenamento()
     if not envio_de_email.pronta(corpo.envio_de_email, id_usuario):
         raise HTTPException(status.HTTP_409_CONFLICT, detail=MENSAGEM_ROTA_NAO_PRONTA)
+    _auditar(acesso.conta.id, "conectores.preferencia", corpo.envio_de_email)  # antes da ação: falhou, nada muda
     envio_de_email.provedor().guardar(id_usuario, corpo.envio_de_email)
-    _auditar(acesso.conta.id, "conectores.preferencia", corpo.envio_de_email)
     return _envio_de_email(id_usuario)
 
 
@@ -337,29 +345,30 @@ def vincular_telegram(acesso: AcessoAtual) -> dict:
         raise HTTPException(status.HTTP_409_CONFLICT, detail=MENSAGEM_DEMONSTRACAO)
     if contas.conectada(id_usuario, conta):
         raise HTTPException(status.HTTP_409_CONFLICT, detail=MENSAGEM_JA_VINCULADO)
+    _auditar(acesso.conta.id, "conectores.vincular", conta.nome)  # antes da ação: falhou, nenhum código é emitido
     try:
         vinculo = TELEGRAM.vincular(id_usuario)
     except ConnectionError:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=MENSAGEM_NAO_LIBERADO) from None
-    _auditar(acesso.conta.id, "conectores.vincular", conta.nome)
     return {"link": vinculo.link, "expira_em": iso(vinculo.expira_em)}
 
 
 @router.post("/conectores/telegram/conferir")
-def conferir_telegram(acesso: AcessoAtual) -> dict:
+def conferir_telegram(acesso: AcessoAtual, sessao: Annotated[Session, Depends(obter_sessao)]) -> dict:
     """Procura o código de vínculo nas mensagens do bot. `vinculado` diz se o chat da pessoa já está ligado."""
     id_usuario = _id_da_pessoa(acesso)
     _exigir_armazenamento()
     conta = contas.buscar("telegram")
     if contas.estado(id_usuario, conta) == contas.NAO_CONFIGURADO:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=MENSAGEM_NAO_LIBERADO)
-    ja_vinculado = contas.conectada(id_usuario, conta)
+
+    def auditar_antes(id_funcionario: str) -> None:  # pode ser o vínculo de outra pessoa que estava na fila do bot
+        _auditar(_conta_de_auditoria(sessao, id_funcionario), "conectores.conectar", conta.nome)
+
     try:
-        vinculado = TELEGRAM.conferir(id_usuario)
+        vinculado = TELEGRAM.conferir(id_usuario, antes_de_guardar=auditar_antes)
     except ConnectionError:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=MENSAGEM_SERVICO_FORA) from None
-    if vinculado and not ja_vinculado:
-        _auditar(acesso.conta.id, "conectores.conectar", conta.nome)
     return {
         "vinculado": vinculado,
         "conta": contas.conta_exibivel(id_usuario, conta),

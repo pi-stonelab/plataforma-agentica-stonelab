@@ -215,15 +215,28 @@ def revisar_previas(funcionario, ler=None, escrever=print):
     """
     ler = ler or input  # resolvido na hora da chamada, para os testes poderem trocar o input()
     for previa in confirmacoes.pendentes(funcionario):
-        para = previa.get("para", {})
+        para = previa.get("para") or {}
+        digitado = previa.get("endereco_digitado")
         cabecalho = f"{previa['confirmacao_id']} ({previa['ferramenta']}, vale até {previa['expira_em']})"
         escrever(f"\n=== PRÉVIA {cabecalho} ===")
-        escrever(f"Para: {para.get('email')} ({para.get('papel')} de {para.get('codigo')})")
+        if digitado:
+            escrever(f"Para (endereço digitado): {digitado}")
+        elif para:
+            escrever(f"Para: {para.get('email')} ({para.get('papel')} de {para.get('codigo')})")
         escrever(f"Assunto: {previa.get('assunto')}")
         escrever(previa.get("corpo", ""))
+        if previa.get("aviso"):
+            escrever(f"Aviso: {previa['aviso']}")
         escolha = ler("Enviar? [s] envia, [n] descarta, Enter deixa para depois: ").strip().lower()
         if escolha == "s":
-            resultado = confirmacoes.confirmar(previa["confirmacao_id"], funcionario)
+            conferencia = {}
+            if digitado:  # endereço fora do cadastro: a pessoa digita de novo para conferir (como no cartão da interface)
+                endereco = ler("Digite o endereço do destinatário para confirmar: ").strip()
+                conferencia = {
+                    "destinatario_conferido": endereco.casefold() == digitado.strip().casefold(),
+                    "endereco_digitado": endereco,
+                }
+            resultado = confirmacoes.confirmar(previa["confirmacao_id"], funcionario, **conferencia)
         elif escolha == "n":
             resultado = confirmacoes.cancelar(previa["confirmacao_id"], funcionario)
         else:
