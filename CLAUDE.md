@@ -55,6 +55,18 @@ O back-end guarda token, senha do SMTP próprio e chat do Telegram cifrados (`CH
 Rotas em `backend/app/rotas/conectores.py` (formato em `frontend/CONTRATO_API.md`, 6.6). `enviar_email` sai pela forma que a pessoa escolheu (conta da plataforma, SMTP próprio, Gmail ou Outlook) e,
 com endereço digitado, a confirmação exige `destinatario_conferido` (ou o endereço digitado de novo, se o texto leva dado sensível), e cada pessoa envia até 5 e-mails em 10 minutos. Admin e Auditor veem só a plataforma; Gestor de Acessos não usa conectores.
 
+## Automações
+Uma automação é um agente que roda sozinho numa agenda (diária, dias úteis ou semanal, horário de Brasília), com o acesso de quem a criou.
+Cada execução vira uma conversa com `origem = "automacao"`. Como ninguém acompanha, o dono é conferido de novo a cada execução, escrita direta fica de fora
+(`catalogo.ferramentas_para_automacao`) e escrita em duas fases só gera a prévia, que espera sem prazo até a pessoa decidir. Três falhas seguidas ou
+perda de acesso pausam a automação. Rotas em `backend/app/rotas/automacoes.py` (formato em `frontend/CONTRATO_API.md`, 6.7) e desenho em
+`docs/automacoes-desenho.md`. O agendador roda dentro do processo da API (`AUTOMACOES_LIGADAS`, `AUTOMACOES_INTERVALO_SEGUNDOS`), por isso mantenha um único
+processo do uvicorn. As prévias de automação só sobrevivem a um reinício com `CHAVE_CREDENCIAIS`. Sem aviso por conectores: o alerta fica dentro da plataforma.
+A pessoa também cria uma automação conversando: a ferramenta `criar_automacao` (escrita em duas fases, em todo agente; uma automação nunca a recebe)
+e a tela `POST /automacoes` usam o mesmo serviço, `automacoes.criar_automacao`. A confirmação devolve `automacao_id` e o histórico da conversa o
+guarda por mensagem. `GET /automacoes/sugestoes` traz de 3 a 6 pedidos prontos da área do cargo e `criada_por` diz se veio da `tela` ou do `chat`.
+Não há custo, projeção nem retorno por automação (o custo simulado fica em `uso_modelo`, do Monitoramento).
+
 ## Modelo de acesso: duas camadas
 Perfil do usuário **vem do token JWT + banco**, nunca do corpo da requisição nem do prompt.
 
@@ -113,7 +125,7 @@ Decisões tomadas:
 - **Docker Compose:** `docker compose up -d` sobe só o Postgres; com `--profile app`, sobe também o back-end (`backend/Dockerfile`). No desenvolvimento ele pode rodar com `uvicorn` direto.
 - **SSE na Sprint 3.** Sprint 2 entrega REST com resposta completa + rastro. SSE virá com um evento por passo do agente.
 - **Fora de propósito:** Alembic (por ora), Keycloak, Redis/Celery, LiteLLM, Prometheus/Grafana. Observabilidade = logs + tabelas.
-- **Onde roda:** máquina pessoal primeiro; meta final Raspberry Pi 4. As imagens oficiais `python:3.11-slim` e `postgres:16-alpine` têm versão ARM64 (conferido). Nenhuma biblioteca pesada de IA no back-end.
+- **Onde roda:** na máquina de quem desenvolve e no Docker Compose. Nenhuma biblioteca pesada de IA no back-end.
 
 ## Modelo (LLM)
 - Servidor Ollama do professor atrás do **Cloudflare Access**: cabeçalhos `CF-Access-Client-Id` e `CF-Access-Client-Secret`, lidos do `.env`.
@@ -220,7 +232,13 @@ backend/
     llm_client.py    # Ollama + mock
     orquestrador.py  # chama o agente
     registro.py      # destino do governanca, gancho de auditoria da Plataforma e uso_modelo
-    rotas/           # auth, agentes, conversas, ferramentas, auditoria, saude
+    automacoes.py    # regras e execução das automações (sem HTTP)
+    agendador.py     # thread que dispara as automações no horário
+    agenda.py        # contas de agenda: próxima execução, texto, execuções por mês
+    interpretar_automacao.py  # frase em linguagem natural vira sugestão de automação
+    confirmacoes_banco.py     # depósito cifrado das prévias de automação
+    mensagens.py, agentes_do_pedido.py  # partes de conversas.py usadas também pelas automações
+    rotas/           # auth, agentes, conversas, conectores, automacoes, ferramentas, auditoria, saude
   tests/
   requirements.txt
   Dockerfile
@@ -240,7 +258,7 @@ docker-compose.yml   # Postgres; back-end no perfil app
 | 18/11 | Demo ponta a ponta com a interface, back-end no Docker, README, medir RAM | os dois |
 
 ## Sprint 3 (até 10/12)
-SSE por passo, CRUD de agentes com `agente_historico` e convites, rotas do `GestorDeAcessos` (atribuir e remover perfis), limite de gasto (aviso em 80%, aprovação do gestor), confirmação de ferramentas de escrita, `eventos_erro` e alertas para a QA, ver dado restrito completo (motivo, chamado e auditoria), REPLICAR agente, Alembic se necessário, teste no Raspberry Pi.
+SSE por passo, CRUD de agentes com `agente_historico` e convites, rotas do `GestorDeAcessos` (atribuir e remover perfis), limite de gasto (aviso em 80%, aprovação do gestor), confirmação de ferramentas de escrita, `eventos_erro` e alertas para a QA, ver dado restrito completo (motivo, chamado e auditoria), REPLICAR agente, Alembic se necessário.
 
 ## Convenções
 - Python 3.11+ (CI usa 3.11), rotas síncronas, pytest, ruff.
@@ -250,7 +268,6 @@ SSE por passo, CRUD de agentes com `agente_historico` e convites, rotas do `Gest
 ## Em aberto
 - Decisões e perguntas do Pedro e do grupo estão em `docs/decisoes.md` (inclui as divergências com a KAN-69).
 - Aprovação do PR #10 (`seguranca/`).
-- Rodar no Raspberry Pi e medir memória (`backend/README.md`).
 - Forma de abrir a interface na banca: `/app/?mock=0` ou `/docs` (Larissa).
 - Limite de gasto por pessoa (Milene).
 - Lista de ferramentas do agente de atendimento (KAN-55): hoje fixa em 5, sem as 6 novas.

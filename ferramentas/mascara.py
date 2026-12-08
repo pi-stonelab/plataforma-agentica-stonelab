@@ -224,6 +224,15 @@ def contar_mascarados(texto_mascarado):
     return {tipo: quantos for tipo, quantos in contagem.items() if quantos}
 
 
+def contem_dado_pessoal(texto):
+    """True se o texto traz CPF, cartão, telefone, e-mail ou outro número que a máscara de `texto_externo` esconderia.
+
+    Serve a quem recebe texto escrito por uma pessoa e não pode guardá-lo com dado pessoal (a instrução de uma automação).
+    O código de lojista (`M00001`) não conta."""
+    normalizado = _normalizar(texto)
+    return _texto_externo(normalizado) != normalizado
+
+
 def mascarar_valor(tipo, valor):
     """Aplica a máscara `tipo` a um valor. Tipo desconhecido ou valor estranho: tudo mascarado."""
     if valor is None:

@@ -83,3 +83,23 @@ export function textoUso(uso) {
   const tokens = (uso.tokens_entrada || 0) + (uso.tokens_saida || 0);
   return `${formatar.numero(tokens)} tokens · ${formatar.ms(uso.latencia_ms || 0)} · ${formatar.moeda(uso.custo || 0)} (simulado)`;
 }
+
+// ---------- Pendências das automações ("Aguardando você") ----------
+const TEXTO_DA_PENDENCIA = {
+  pergunta: "Tem uma pergunta para você",
+  confirmacao: "Tem uma prévia esperando a sua confirmação",
+};
+
+/** Itens de `GET /automacoes/pendencias`, do mais antigo para o mais novo. Cada um abre a conversa da execução. */
+export function listaPendencias(itens) {
+  return h("ul", { class: "lista-pendencias" }, itens.map((p) =>
+    h("li", { class: "pendencia" },
+      h("span", { class: "ponto-pendencia", "aria-hidden": "true" }, icone(p.tipo === "confirmacao" ? "cadeado" : "pergunta")),
+      h("div", { class: "textos" },
+        h("strong", {}, p.automacao_nome),
+        h("div", { class: "texto-3" }, `${TEXTO_DA_PENDENCIA[p.tipo] ?? TEXTO_DA_PENDENCIA.pergunta} · ${formatar.relativo(p.desde)}`),
+      ),
+      h("a", { class: "botao pequeno primario", href: `#/chat/${p.conversa_id}`, "aria-label": `Responder: ${p.automacao_nome}` }, "Responder"),
+    ),
+  ));
+}

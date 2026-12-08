@@ -568,3 +568,68 @@ Oi. Foram 40 testes novos em `test_integracoes_slack_leitura.py`, com o servidor
 
 Oi. As três ferramentas ficam fora do agente de atendimento por enquanto (estão em `BASTIDOR_INTERNO`). Uma ideia para o agente de monitoramento: ler o canal de plantão para achar o aviso de um agente que degradou e criar um canal `stonelab-incidente-...` para o time. Se quiserem alguma delas no
 agente de vocês, é só escolher.
+
+## Automações: agentes que rodam sozinhos (08/12)
+
+Nada foi enviado nem commitado. A plataforma ganhou automações: o agente roda numa agenda (diária, dias úteis ou semanal, horário de Brasília), com o acesso de quem criou, e cada execução vira uma conversa marcada como automática. Sem ninguém olhando, escrita direta fica de fora e escrita em duas fases só gera a prévia, que espera a pessoa sem prazo. Três falhas seguidas ou perda de acesso pausam a automação. Não há aviso por Telegram, Slack nem e-mail: o alerta aparece só dentro da plataforma. O desenho está em `docs/automacoes-desenho.md` e o formato das rotas em `frontend/CONTRATO_API.md` (6.7).
+
+### Para o Marcelo e a Isabel (back-end)
+
+Oi. Para as automações entrarem sem duplicar código, mexi em arquivos que são de vocês. Cada um com o motivo:
+
+- `backend/app/main.py`: liga o depósito das prévias, cria o agendador no `lifespan`, registra a rota nova e responde 422 quando uma automação é inválida.
+- `backend/app/config.py` e `.env.example`: duas variáveis novas, `AUTOMACOES_LIGADAS` e `AUTOMACOES_INTERVALO_SEGUNDOS`, ambas opcionais.
+- `backend/app/models.py`: tabelas `automacoes`, `automacao_execucoes` e `confirmacoes_pendentes`, e as colunas `origem` e `automacao_id` em `conversas`. Quem já tem banco precisa apagá-lo e rodar `python -m app.seed` de novo, porque não há Alembic.
+- `backend/app/datas.py`: duas funções para tratar datas sem fuso vindas do SQLite como UTC e converter para Brasília; `iso` passou a usá-las.
+- `backend/app/orquestrador.py`: a classe `UsoDoTurno`, que junta a gravação do uso do modelo para a rota de conversas e a automação usarem o mesmo código.
+- `backend/app/rotas/conversas.py`: a lista e o detalhe trazem `origem`, `automacao_id` e `automacao_nome`; a rota de mensagens responde 409 se a conversa automática tem um cartão esperando; após cada resposta a execução da automação é atualizada. Tirei dali as funções de mensagem e de acesso ao agente para `mensagens.py` e `agentes_do_pedido.py`, sem mudar o comportamento.
+- `backend/app/rotas/agentes.py`: passou a usar a classe `AgentesDoPedido`, a mesma que a automação usa.
+- `backend/tests/conftest.py` e `backend/tests/apoio_ferramentas.py`: o primeiro desliga o agendador nos testes e importa as fixtures novas; o segundo desconecta o depósito de prévias entre testes.
+- `backend/README.md`, `CLAUDE.md` da raiz e os comentários dos dois `docker-compose.yml`: seção de automações, e saiu o Raspberry Pi, que não é mais meta do projeto.
+
+Módulos novos: `automacoes.py`, `agendador.py`, `agenda.py`, `interpretar_automacao.py`, `confirmacoes_banco.py`, `mensagens.py`, `agentes_do_pedido.py` e `rotas/automacoes.py`. Pontos de atenção: mantenham um único processo do uvicorn, porque o agendador roda dentro dele, e as prévias de automação só sobrevivem a um reinício se `CHAVE_CREDENCIAIS` estiver definida.
+
+### Para a Larissa (interface)
+
+Oi. A aba Automações entrou na interface, com o modo mock simulando as rotas novas. Mexi em arquivos que são seus:
+
+- Novos: `js/telas/automacoes.js` (escolhe entre lista, formulário e detalhe), `automacoesLista.js`, `automacaoFormulario.js`, `automacaoDetalhe.js`, `automacaoPecas.js` e `js/mock/automacoes.js`.
+- `js/app.js`: item "Automações" na barra lateral (escondido para Admin, Auditor e Gestor de Acessos), com um selo de pendências que se atualiza ao trocar de tela e a cada 60 s. No celular, o item ativo rola para a vista.
+- `js/api.js`: oito funções das rotas `/automacoes`.
+- `js/telas/chat.js`: faixa "Execução automática de…", selo "Automática" na lista e caixa de texto travada enquanto houver um cartão de confirmação esperando numa conversa automática. O cartão mostra "Sem prazo para decidir" quando `expira_em` vem nulo.
+- `js/telas/painel.js` e `componentes.js`: cartão "Aguardando você" no Painel (`listaPendencias`).
+- `js/icones.js` (cinco ícones), `js/mock/servidor.js` (rotas do mock) e `css/estilo.css`. Um ajuste de CSS (`.retorno-conector .icone { flex: none }`) também corrige o ícone esticado na tela Conectores.
+- `CONTRATO_API.md` (seção 6.7, rotas 32 a 39, campos novos em 4.3, 4.4 e 4.9) e `README.md` (tirei a menção ao Raspberry Pi).
+
+Na segunda versão (mesmo dia) a aba ficou no estilo das tarefas agendadas do Claude: lista em linhas curtas, detalhe com edição, sugestões por área, estado vazio com "Conversar para criar" e "Configurar manualmente", e a criação pelo chat (cartão `criar_automacao` e botão "Ver automação", que continua no histórico). Saíram custo, retorno e tempo economizado da automação. Arquivos a mais: `js/mock/dados.js` (agente geral `ag-geral`), `js/mock/permissoes.js`, `js/mock/motor.js` (pedido de automação no chat), `js/telas/painel.js` (selo "Da plataforma" no agente geral) e o parâmetro `?texto=` em `#/chat/novo/<agente>` (só preenche a caixa, não envia).
+
+Uma decisão para você: no celular a barra lateral vira faixa horizontal e o selo pode ficar fora da tela. Deixar o contador sempre visível fica a seu critério.
+
+### Para o Enrico (QA)
+
+Oi. Foram seis arquivos de teste novos (`test_automacoes_*.py` e `test_confirmacoes_deposito.py`) e o apoio em `apoio_automacoes.py`. Os eventos de auditoria novos são `AUTOMACAO_CRIADA`, `AUTOMACAO_EDITADA`, `AUTOMACAO_ATIVADA`, `AUTOMACAO_PAUSADA_MANUAL`, `AUTOMACAO_PAUSADA_FALHAS_SEGUIDAS`, `AUTOMACAO_PAUSADA_SEM_ACESSO`, `AUTOMACAO_APAGADA` e `AUTOMACAO_EXECUTADA`; vale conferir se querem algum deles como alerta.
+
+### Para o Brenno (segurança)
+
+Oi. Três pontos para olhar: (1) o dono é conferido de novo a cada execução (`montar_acesso` e `executar_agente`), e quem perde o acesso tem a automação pausada e as prévias descartadas; (2) a instrução não aceita CPF, cartão, e-mail nem telefone, mas aceita o código do lojista, porque a carteira é conferida a cada chamada; (3) as prévias de automação ficam cifradas no banco com a mesma chave dos conectores e o conteúdo some ao confirmar, cancelar ou descartar. Os eventos novos de auditoria levam só ids.
+
+## Automações, versão 2: criar pelo chat e sugestões (08/12)
+
+Nada foi enviado nem commitado. A pessoa agora pede a automação conversando (ferramenta `criar_automacao`, com cartão de confirmação) e a tela traz sugestões por área (`GET /automacoes/sugestoes`). Saíram o custo, a projeção e o retorno em horas, com o campo `minutos_economizados`. Desenho em `docs/automacoes-desenho.md`.
+
+### Para o Marcelo e a Isabel (back-end)
+
+Oi. Mexi em arquivos que são de vocês: `backend/app/orquestrador.py` (a ferramenta entra em todo agente que não é o geral), `backend/app/main.py` (liga e desliga o ponto de encaixe no `lifespan`), `backend/app/models.py` (`automacoes.criada_por` entra, `automacoes.minutos_economizados` sai, `mensagens.automacao_id` entra: quem já tem banco apaga e roda o seed), `backend/app/rotas/conversas.py` (a confirmação devolve `automacao_id`, e toda mensagem do histórico o traz). O resto é novo: `automacoes_do_chat.py` e `sugestoes_automacao.py`. A criação pela tela e pela ferramenta passou a ser a mesma função, `automacoes.criar_automacao`.
+
+### Para o Brenno (segurança)
+
+Oi. A ferramenta `criar_automacao` só monta a prévia; quem cria é a confirmação, e a pessoa precisa poder executar o agente da conversa nas duas etapas. Uma automação nunca recebe a ferramenta. Dado pessoal no pedido é recusado com mensagem fixa e nada do texto vai para o log.
+
+### Para o Enrico (QA)
+
+Oi. Testes novos: `test_ferramentas_criar_automacao.py`, `test_automacoes_chat.py` e `test_automacoes_sugestoes.py`. Os de custo e retorno saíram junto com o código que testavam. Os gabaritos (`gabaritos.py`) ganharam a `criar_automacao` e a contagem de ferramentas passou a 68.
+
+### Para o Pedro (ferramentas)
+
+A ferramenta nova tem o ponto de encaixe `ferramentas/automacoes_da_plataforma.py`, no mesmo desenho do depósito de prévias: `ferramentas/` não importa o back-end.
+

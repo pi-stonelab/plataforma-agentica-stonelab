@@ -5,13 +5,16 @@
 
 import { ErroApi } from "../api.js";
 import { esperar } from "../util.js";
-import { USUARIOS, AGENTES, SENHA_DEMO, LIMITE_MES, GASTO_INICIAL, ALERTAS_INICIAIS, PRECO_POR_1K_TOKENS, CLIENTE_COM_FALHA } from "./dados.js";
+import { USUARIOS, AGENTES, AGENTE_GERAL, DONO_DA_PLATAFORMA, SENHA_DEMO, LIMITE_MES, GASTO_INICIAL, ALERTAS_INICIAIS, PRECO_POR_1K_TOKENS, CLIENTE_COM_FALHA } from "./dados.js";
 import { pode, acoesPermitidas, relacao, usuarioCamada2, catalogoPara } from "./permissoes.js";
 import { turno, confirmar } from "./motor.js";
 import { novoRascunho, aplicarRespostas, aplicarAjuste, editarFicha } from "./onboarding.js";
 import * as conectores from "./conectores.js";
+import { criarAutomacoesMock } from "./automacoes.js";
 
 const CHAVE_DB = "stonelab.mock.db.v1";
+// Ferramentas que valem em toda conversa de chat, com qualquer agente (nunca dentro de uma automação).
+const FERRAMENTAS_DA_PLATAFORMA_NO_CHAT = ["criar_automacao"];
 const DIA_MS = 86400000;
 // Datas no fuso local (não UTC), para "hoje" bater com o relógio de quem usa.
 const diaLocal = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -103,8 +106,10 @@ function carregar() {
     alertas: structuredClone(ALERTAS_INICIAIS),
   };
   db.conectores ||= {};
+  if (!db.agentes.some((a) => a.id === AGENTE_GERAL.id)) db.agentes.unshift(structuredClone(AGENTE_GERAL));
   db.historico = gerarHistorico();
   if (!guardado) semearConversas();
+  automacoes.semear();
   salvar();
   return db;
 }
@@ -176,8 +181,9 @@ function me(usuario) {
 /** Os conectores da pessoa (criados na primeira vez que ela os usa). */
 const conectoresDe = (usuario) => (db.conectores[usuario.id] ||= conectores.estadoInicial(usuario));
 const enviadoPorDe = (usuario) => conectores.enviadoPor(usuario, conectoresDe(usuario));
+const automacoes = criarAutomacoesMock({ banco: () => db, salvar, novoId, enviadoPorDe });
 
-const nomeDe = (id) => USUARIOS.find((u) => u.id === id)?.nome ?? "—";
+const nomeDe = (id) => (id === DONO_DA_PLATAFORMA ? "Plataforma" : USUARIOS.find((u) => u.id === id)?.nome ?? "—");
 
 function agenteParaApi(agente, usuario) {
   return {
@@ -216,6 +222,7 @@ function conversaParaApi(conversa, usuario) {
     id: conversa.id,
     agente: { id: agente.id, nome: agente.nome, objetivo: agente.objetivo, ferramentas: agente.ferramentas, ativo: agente.ativo, pode_executar: pode(usuario, "EXECUTAR", agente) },
     criada_em: conversa.criada_em,
+    ...automacoes.camposDaConversa(conversa),
     mensagens: conversa.mensagens,
   };
 }
@@ -228,6 +235,7 @@ function resumoConversa(conversa) {
     titulo: conversa.titulo || "Nova conversa",
     criada_em: conversa.criada_em,
     atualizada_em: conversa.atualizada_em || conversa.criada_em,
+    ...automacoes.camposDaConversa(conversa),
   };
 }
 
@@ -442,14 +450,27 @@ rota("POST", "/conversas/:id/confirmacoes/:cid", ({ usuario, p, corpo }) => {
     throw new ErroApi(422, MENSAGEM_CONFERIR_DESTINATARIO);
   }
   msg.confirmacao.situacao = aprovar ? "aprovada" : "cancelada";
-  const r = confirmar({ confirmacao: msg.confirmacao, aprovar, u2: usuarioCamada2(usuario) });
-  const resposta = { id: novoId("m"), autor: "agente", texto: r.resposta, tipo: r.tipo, trajetoria: r.trajetoria, uso: r.uso, confirmacao: null, criada_em: agora() };
+  const executarEscrita = { criar_automacao: (argumentos) => automacoes.criarPeloChat(usuario, agente.id, argumentos) };
+  const r = confirmar({ confirmacao: msg.confirmacao, aprovar, u2: usuarioCamada2(usuario), executarEscrita });
+  const resposta = { id: novoId("m"), autor: "agente", texto: r.resposta, tipo: r.tipo, trajetoria: r.trajetoria, uso: r.uso, confirmacao: null, automacao_id: r.automacao_id ?? null, criada_em: agora() };
   conversa.mensagens.push(resposta);
   conversa.atualizada_em = resposta.criada_em;
   registrarUso(usuario, agente.id, r);
+  if (conversa.origem === "automacao") automacoes.aoMudarConversa(conversa);
   salvar();
-  return { id: resposta.id, resposta: r.resposta, tipo: r.tipo, trajetoria: r.trajetoria, uso: r.uso, confirmacao: null, criada_em: resposta.criada_em };
+  return { id: resposta.id, resposta: r.resposta, tipo: r.tipo, trajetoria: r.trajetoria, uso: r.uso, confirmacao: null, automacao_id: resposta.automacao_id, criada_em: resposta.criada_em };
 });
+
+// ----- automações -----
+rota("GET", "/automacoes", ({ usuario }) => automacoes.listar(usuario));
+rota("POST", "/automacoes", ({ usuario, corpo }) => automacoes.criar(usuario, corpo));
+rota("GET", "/automacoes/pendencias", ({ usuario }) => automacoes.pendencias(usuario));
+rota("GET", "/automacoes/sugestoes", ({ usuario }) => automacoes.sugestoes(usuario));
+rota("POST", "/automacoes/interpretar", ({ usuario, corpo }) => automacoes.interpretar(usuario, corpo));
+rota("GET", "/automacoes/:id", ({ usuario, p }) => automacoes.detalhe(usuario, p.id));
+rota("PATCH", "/automacoes/:id", ({ usuario, p, corpo }) => automacoes.editar(usuario, p.id, corpo));
+rota("DELETE", "/automacoes/:id", ({ usuario, p }) => automacoes.apagar(usuario, p.id));
+rota("POST", "/automacoes/:id/rodar", ({ usuario, p }) => automacoes.rodar(usuario, p.id));
 
 // ----- conectores -----
 /** Roda uma ação de conectores sobre o estado da pessoa e grava o resultado. */
@@ -584,7 +605,11 @@ export async function enviarMensagemComPassos(conversaId, texto, token, aoPasso)
   conversa.titulo ||= limpo.slice(0, 60);
   salvar();
 
-  const r = turno({ texto: limpo, usuario, u2: usuarioCamada2(usuario), ferramentasDoAgente: agente.ferramentas, pendente: conversa.pendente, enviadoPor: enviadoPorDe(usuario) });
+  const r = turno({
+    texto: limpo, usuario, u2: usuarioCamada2(usuario), pendente: conversa.pendente, enviadoPor: enviadoPorDe(usuario),
+    ferramentasDoAgente: conversa.origem === "automacao" ? agente.ferramentas : [...agente.ferramentas, ...FERRAMENTAS_DA_PLATAFORMA_NO_CHAT],
+    prepararAutomacao: ({ texto: pedido, anterior }) => automacoes.prepararPeloChat({ usuario, agente, texto: pedido, anterior }),
+  });
   for (const passo of r.trajetoria) {
     await esperar(passo.acao === "USAR" ? 750 : 380);
     aoPasso?.(structuredClone(passo));
@@ -596,6 +621,7 @@ export async function enviarMensagemComPassos(conversaId, texto, token, aoPasso)
   conversa.pendente = r.pendente;
   conversa.atualizada_em = resposta.criada_em;
   registrarUso(usuario, agente.id, r);
+  if (conversa.origem === "automacao") automacoes.aoMudarConversa(conversa);
   salvar();
   return structuredClone({ id: resposta.id, resposta: r.resposta, tipo: r.tipo, trajetoria: r.trajetoria, uso: r.uso, confirmacao: r.confirmacao, criada_em: resposta.criada_em });
 }

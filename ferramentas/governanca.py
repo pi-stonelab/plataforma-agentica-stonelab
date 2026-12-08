@@ -56,6 +56,7 @@ ESCRITA_COM_CONFIRMACAO = (
     "criar_evento_agenda",
     "adicionar_linha_planilha",
     "criar_planilha",
+    "criar_automacao",
 )
 ESCRITAS_LIBERADAS = ESCRITA_SEM_CONFIRMACAO + ESCRITA_COM_CONFIRMACAO
 LIMITE_LINHAS = regras.LIMITE_MAXIMO

@@ -83,6 +83,9 @@ class Conversa(Base):
     usuario_id: Mapped[str] = mapped_column(ForeignKey("usuarios.id"), index=True)
     agente_id: Mapped[str] = mapped_column(ForeignKey("agentes.id"))
     titulo: Mapped[str | None] = mapped_column(String(60))
+    # "chat" ou "automacao" (execução de uma automação). `automacao_id` fica vazio no chat e quando a automação é apagada.
+    origem: Mapped[str] = mapped_column(String(10), default="chat")
+    automacao_id: Mapped[str | None] = mapped_column(String(40), index=True)
     # `Turno.estado` do último turno que terminou em "pergunta" (ponto 8 do CLAUDE.md). Fica só no
     # servidor: o cliente nunca manda estado.
     estado: Mapped[dict | None] = mapped_column(Json)
@@ -107,6 +110,8 @@ class Mensagem(Base):
     # Prévia de escrita esperando a pessoa (`Confirmacao`, §4.9): só os campos mascarados que a interface
     # mostra. Os argumentos reais ficam na fila de `ferramentas/confirmacoes.py`, nunca aqui.
     confirmacao: Mapped[dict | None] = mapped_column(Json)
+    # Só na resposta à confirmação de `criar_automacao`: a automação criada. Some quando ela é apagada.
+    automacao_id: Mapped[str | None] = mapped_column(String(40), index=True)
     criada_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
 
 
@@ -155,6 +160,58 @@ class UsoModelo(Base):
     tokens_saida: Mapped[int] = mapped_column(Integer)
     latencia_ms: Mapped[int] = mapped_column(Integer)
     custo_simulado: Mapped[float] = mapped_column(Float)
+
+
+class Automacao(Base):
+    """Um agente que roda sozinho numa agenda, em nome do dono e com as permissões que ele tem na hora da execução."""
+
+    __tablename__ = "automacoes"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)  # "au_" + hex
+    dono_id: Mapped[str] = mapped_column(ForeignKey("usuarios.id"), index=True)
+    agente_id: Mapped[str] = mapped_column(ForeignKey("agentes.id"))
+    nome: Mapped[str] = mapped_column(String(80))
+    instrucao: Mapped[str] = mapped_column(Text)  # vai ao agente como a pergunta do turno; sem dado pessoal
+    frequencia: Mapped[str] = mapped_column(String(16))  # diaria, dias_uteis ou semanal
+    dias_semana: Mapped[list] = mapped_column(Json, default=list)  # 0 = segunda ... 6 = domingo; só na semanal
+    hora: Mapped[str] = mapped_column(String(5))  # "HH:MM", horário de Brasília
+    criada_por: Mapped[str] = mapped_column(String(8), default="tela")  # tela ou chat (a ferramenta criar_automacao)
+    ativa: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    motivo_pausa: Mapped[str | None] = mapped_column(String(20))  # manual, falhas_seguidas ou sem_acesso
+    falhas_seguidas: Mapped[int] = mapped_column(Integer, default=0)
+    proxima_execucao: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)  # UTC
+    criada_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
+    atualizada_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora, onupdate=agora)
+
+
+class AutomacaoExecucao(Base):
+    """Uma execução de automação (pela agenda ou por "rodar agora"). Liga a automação à conversa que ela gerou."""
+
+    __tablename__ = "automacao_execucoes"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)  # "ae_" + hex
+    automacao_id: Mapped[str] = mapped_column(ForeignKey("automacoes.id"), index=True)
+    execucao_id: Mapped[str] = mapped_column(String(64), index=True)  # o mesmo do evento, do registro e do uso do modelo
+    conversa_id: Mapped[str | None] = mapped_column(String(40), index=True)
+    origem: Mapped[str] = mapped_column(String(10))  # agenda ou manual
+    # rodando, concluida, sem_novidades, aguardando_voce, falhou ou negada
+    situacao: Mapped[str] = mapped_column(String(20), index=True)
+    motivo: Mapped[str | None] = mapped_column(String(32))  # Turno.motivo, reinicio, sem_acesso, erro_interno...
+    inicio: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    fim: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ConfirmacaoPendente(Base):
+    """Prévia de automação esperando a pessoa (`ferramentas/confirmacoes.py`). O pedido inteiro vai cifrado em
+    `dados_cifrados`: tem o conteúdo da ação, que é dado de lojista. A linha sai quando a prévia é decidida ou descartada."""
+
+    __tablename__ = "confirmacoes_pendentes"
+
+    id: Mapped[str] = mapped_column(String(20), primary_key=True)  # o `confirmacao_id`
+    id_usuario: Mapped[str] = mapped_column(String(32), index=True)
+    execucao_id: Mapped[str | None] = mapped_column(String(64), index=True)
+    dados_cifrados: Mapped[str] = mapped_column(Text)
+    criada_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
 
 
 class CredencialExterna(Base):

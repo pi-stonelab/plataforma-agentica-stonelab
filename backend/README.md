@@ -88,30 +88,25 @@ docker compose --profile app exec backend python -m app.seed
 - Endereços e caminhos do `.env` valem de dentro do contêiner: `localhost` (ex.: `EMAIL_SMTP_HOST`) não é a sua máquina.
 - A porta 8000 só atende a própria máquina. Para abrir de outro computador numa rede confiável, defina
   `API_BIND=0.0.0.0` no `.env` (a conexão é HTTP, sem criptografia).
-- Mantenha um único processo do uvicorn: as prévias de escrita ficam em memória.
+- Mantenha um único processo do uvicorn: as prévias de escrita do chat ficam em memória e o agendador das automações roda no processo.
 - Para parar: `docker compose --profile app down`.
 
-## Raspberry Pi e memória
+## Automações
 
-Precisa de um sistema de 64 bits (`uname -m` responde `aarch64`) com Docker e o plugin Compose. Clone o
-repositório no Pi, preencha o `.env` e rode os dois comandos de "Rodar no Docker".
+Agentes que rodam sozinhos numa agenda, com o acesso de quem os criou. Rotas em `app/rotas/automacoes.py`; o formato está em
+`frontend/CONTRATO_API.md` (6.7) e o desenho em `docs/automacoes-desenho.md`.
 
-Meça parado e durante uma conversa:
-```
-docker stats --no-stream
-free -h
-```
-Para registrar ao longo da demonstração (Ctrl+C encerra):
-```
-while true; do docker stats --no-stream --format "$(date +%T),{{.Name}},{{.MemUsage}}" | tee -a memoria.csv; sleep 5; done
-```
-Se o `docker stats` mostrar `0B` de memória, acrescente `cgroup_enable=memory cgroup_memory=1` ao fim da única
-linha de `/boot/firmware/cmdline.txt` e reinicie o Pi.
+| Variável | Para que serve |
+| --- | --- |
+| `AUTOMACOES_LIGADAS` | `false` desliga só o agendador (as rotas e o "rodar agora" seguem funcionando). Vazio: ligado. Os testes usam `false`. |
+| `AUTOMACOES_INTERVALO_SEGUNDOS` | De quanto em quanto tempo o agendador procura automações vencidas. Vazio: 30. |
+| `CHAVE_CREDENCIAIS` | Sem ela, as prévias de escrita geradas por automações ficam só em memória e se perdem se a API reiniciar. |
 
-| Situação | `backend` | `db` | Data |
-| --- | --- | --- | --- |
-| Parado | a medir | a medir | |
-| Durante um turno | a medir | a medir | |
+Tabelas novas, criadas ao subir: `automacoes`, `automacao_execucoes` e `confirmacoes_pendentes`. A tabela `conversas` ganhou as colunas
+`origem` e `automacao_id`. Como não há Alembic, quem já tem banco apaga o banco e roda `python -m app.seed` de novo.
+
+Mantenha um único processo do uvicorn (sem `--workers`): o agendador roda dentro dele. A reserva de cada execução é atômica,
+mas a fila de prévias do chat é por processo. Na subida, o que ficou "rodando" de uma API que caiu vira "falhou" com motivo `reinicio`.
 
 ## Conectores (contas externas por pessoa)
 

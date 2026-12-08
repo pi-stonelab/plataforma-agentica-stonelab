@@ -1,8 +1,8 @@
 # Interface (frontend)
 
-Interface da plataforma agêntica: **Painel**, **Chat**, **Criação guiada de agentes**, **Monitoramento** (slide 9 da Sprint 1) e **Conectores** (contas externas de cada pessoa).
+Interface da plataforma agêntica: **Painel**, **Chat**, **Criação guiada de agentes**, **Monitoramento** (slide 9 da Sprint 1), **Conectores** (contas externas de cada pessoa) e **Automações** (agentes que rodam sozinhos, na agenda da pessoa).
 
-HTML, CSS e JavaScript puros, sem build e sem Node: abre em qualquer navegador e roda igual no Raspberry Pi.
+HTML, CSS e JavaScript puros, sem build e sem Node: abre em qualquer navegador.
 
 ## Rodar
 
@@ -35,6 +35,11 @@ O mock (`js/mock/servidor.js`) é uma implementação de referência desse contr
 | Carla | "Quero agendar uma reunião" → sem ferramenta → oferece registrar pedido → "sim" → `PED-0001` |
 | Carla | Criar agente → exemplo de multa → perguntas → ficha (risco, custo, economia, avisos de ferramentas planejadas) → "adicione envio de e-mails" → testar → aprovar → conversar |
 | Carla | Conectores: Google Agenda (só leitura → "Permitir escrita"), Google Drive e SMTP próprio já ligados; conecte o Gmail, marcando ou não "Também permitir ler meus e-mails" (volta com aviso verde; sem a caixa marcada, o cartão oferece "Permitir ler e-mails"), e escolha "Enviar e-mails por: Gmail"; "Reconfigurar" abre o formulário do SMTP (aceita servidor `.test`); Telegram: "Vincular" → "Já enviei" (a primeira conferência avisa que o código ainda não chegou); o Jira aparece como "ainda não configurado" |
+| Carla | Automações: o item da barra lateral mostra o contador **1** (uma pergunta esperando). A lista tem uma linha por automação (nome, resumo e situação), a faixa vermelha de "Liquidações que falharam" (pausada depois de 3 falhas) e a caixa "Aguardando você" → "Responder" abre a conversa automática → "R$ 1.250,00 e 15 dias" → o contador some. Clicar numa linha abre o detalhe: instrução, agenda, saúde, histórico, Rodar agora, pausar, Editar e Apagar (em "Liquidações que falharam", "Retomar") |
+| Carla | Sugestões, no pé da lista: "Chamados parados" abre o formulário já preenchido. No formulário, "Descrever em uma frase": "Toda segunda às 9h, liste os chamados abertos da minha carteira e me resuma" → quadro "Entendi assim" → "Salvar e testar agora" (o detalhe acompanha a execução). Com uma frase vaga ("Me ajuda com as multas dos clientes") o quadro avisa a dúvida e marca o que foi **deduzido** |
+| Carla | Criar pelo chat: Automações → "Nova automação" → "Conversar para criar" abre o Assistente Geral com "Quero criar uma automação: " na caixa (sem enviar). Complete com "toda segunda às 9h, liste as faturas em atraso da minha carteira" → cartão "Criar automação" → "Confirmar e criar" → "Ver automação" → a lista mostra "Criada pelo chat". Sem o horário, o agente pergunta "Quando a automação deve rodar?" |
+| Diego | Automações → "Aguardando você": a prévia do e-mail do resumo da semana, **sem prazo**. Na conversa automática a caixa de texto fica bloqueada até "Confirmar e executar" ou "Cancelar" |
+| Bruno | Automações vazia: duas saídas ("Conversar para criar" e "Configurar manualmente") e, abaixo, sugestões do Atendimento que abrem o formulário já preenchido |
 | Fernanda (Supervisor, Financeiro) | Relatório Semanal: "Envie o resumo da semana por e-mail para contador@escritorio.example" → o cartão mostra o aviso de **endereço digitado**, a conta de envio e só libera "Confirmar" depois de marcar "Conferi o destinatário" |
 | Ana (Admin) | Conectores mostra só as integrações da plataforma e os sistemas simulados (Admin não liga contas pessoais) |
 | Diego (Colaborador, Financeiro) | Relatório Semanal: "Envie o resumo da semana por e-mail" (sem endereço: vai para uma colega, sem exigir a conferência) → **confirmação em duas etapas**. Cobrança e Multas: "transações do CLI-0007" → **falha controlada** (core fora do ar) que vira alerta no Monitoramento |
@@ -55,10 +60,12 @@ frontend/
     sessao.js              # token (sessionStorage) e perfil
     util.js                # h() para montar HTML com segurança, formatação
     icones.js
-    telas/                 # login, painel, chat, criacao, monitoramento, conectores, dialogo, dialogoConectar, dialogoSmtp, tutoriaisSmtp, componentes
+    telas/                 # login, painel, chat, criacao, monitoramento, conectores, dialogo, dialogoConectar, dialogoSmtp, tutoriaisSmtp, componentes,
+                           # automacoes (escolhe a visão), automacoesLista, automacaoFormulario, automacaoDetalhe, automacaoPecas (peças e textos comuns)
     mock/                  # back-end simulado (só para o modo mock)
       servidor.js          # rotas do contrato
       conectores.js        # contas, envio de e-mail, SMTP e Telegram simulados
+      automacoes.js        # automações, agenda, execuções, sugestões, leitura da frase e criação pelo chat simulados
       motor.js             # agente simulado (LER/USAR/PERGUNTAR/FINAL)
       onboarding.js        # criação guiada simulada
       permissoes.js        # cópia das regras de seguranca/ e governanca.py
@@ -73,6 +80,7 @@ Mudou alguma ficha em `ferramentas/`? Rode `python frontend/scripts/gerar_catalo
 ## Regras de segurança no front
 - Texto vindo da API (respostas do agente, nomes) entra sempre como texto (`textContent` via `h()`), **nunca** como HTML.
 - Em Conectores, a API só devolve o nome da conta e o que ela permite: token, senha e chat nunca chegam à tela. O formulário do SMTP limpa o campo de senha a cada tentativa e a senha não vai para estado, URL nem mensagem de erro.
+- Em Automações, a frase e a instrução não podem ter CPF, cartão, e-mail nem telefone (o back-end barra com `422`; o front só orienta no texto de ajuda). Nenhuma dessas telas guarda texto da pessoa no navegador fora do mock. Em conversa automática com prévia pendente, a caixa de texto fica bloqueada até a decisão.
 - O token fica no `sessionStorage` (some ao fechar a aba). Perfil, área e carteira nunca são enviados: vêm do token.
 - Nenhuma credencial do modelo passa pelo front.
 - O front esconde botões que a pessoa não pode usar, mas **quem decide é o back-end**: toda rota confere permissão de novo.

@@ -1,6 +1,6 @@
 services:
   db:
-    image: postgres:16-alpine   # tem versão ARM64 (Raspberry Pi)
+    image: postgres:16-alpine
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-stonelab}

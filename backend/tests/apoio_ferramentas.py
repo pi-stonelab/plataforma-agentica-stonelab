@@ -3,6 +3,7 @@
 import os
 
 from ferramentas import (
+    automacoes_da_plataforma,
     catalogo,
     confirmacoes,
     dados_sinteticos,
@@ -100,6 +101,8 @@ def limpar_estado():
     pedidos = catalogo.carregar()["solicitar_ferramenta_ausente"]
     pedidos_em_memoria = __import__(type(pedidos).__module__, fromlist=["PEDIDOS"]).PEDIDOS
     pedidos_em_memoria.clear()
+    confirmacoes.ligar_deposito(None)  # o depósito de prévias de automação de um teste não vaza para o seguinte
+    automacoes_da_plataforma.desligar()  # o encaixe da criar_automacao de um teste não vaza para o seguinte
     confirmacoes.limpar()
     leitura_de_terceiros.esquecer_tudo()
     limite_de_envios.esquecer_tudo()

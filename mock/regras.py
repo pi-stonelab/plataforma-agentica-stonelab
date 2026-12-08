@@ -221,6 +221,8 @@ FORMATO_DE_IDENTIFICADORES = {
     "anexo_id": r"ANX-[A-Z]{12}",
     "arquivo_id": r"ARQ-[A-Z]{12}",
     "link": r"https://[A-Za-z0-9._~:/?#@!$&'()*+,;=%-]{4,500}",
+    # Id da automação que a `criar_automacao` criou (`au_` e 32 hexadecimais, com dígitos que a máscara estragaria).
+    "automacao_id": r"au_[0-9a-f]{32}",
 }
 
 # Campos que as consultas devolvem e que não são restritos (público, interno ou confidencial).

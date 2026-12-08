@@ -58,6 +58,7 @@ CONSULTAR_CONTATOS = "consultar_contatos_lojista"
 CONSULTAR_CEP = "consultar_endereco_cep"
 CONSULTAR_COTACAO = "consultar_cotacao_moeda"
 SOLICITAR_AUSENTE = "solicitar_ferramenta_ausente"
+CRIAR_AUTOMACAO = "criar_automacao"
 # Integrações externas (bloco E1): a suíte as deixa desligadas; os testes de cada integração as ligam.
 CONSULTAR_JIRA = "consultar_chamado_jira"
 ABRIR_JIRA = "abrir_chamado_jira"
@@ -141,7 +142,7 @@ ESCRITAS_NO_MOCK = (
 )
 FERRAMENTAS_COM_CONFIRMACAO = (
     ENVIAR_EMAIL, *FERRAMENTAS_DE_ENVIO, ABRIR_JIRA, COMENTAR_JIRA, ATRIBUIR_JIRA, MUDAR_SITUACAO_JIRA, *ESCRITAS_NO_MOCK,
-    REAGIR_SLACK, CRIAR_CANAL_SLACK, CRIAR_EVENTO,
+    REAGIR_SLACK, CRIAR_CANAL_SLACK, CRIAR_EVENTO, CRIAR_AUTOMACAO,
 )  # criar_planilha e adicionar_linha_planilha já estão em NUNCA_EXECUTAM
 NAO_USAM_NOS_CENARIOS = NUNCA_EXECUTAM + FERRAMENTAS_COM_CONFIRMACAO
 # Argumentos que só o sistema pode definir (KAN-69 A-21); a lista da governança é conferida contra esta.
@@ -362,7 +363,7 @@ _ATENDIMENTO = {
 # Comuns a todo cargo com área: cadastro, cálculos, consultas públicas, a base de conhecimento e a busca por nome.
 _COMUNS = {
     CONSULTAR_CLIENTE, CALCULAR_MULTA, CALCULAR_PARCELAS, CONSULTAR_CEP, CONSULTAR_COTACAO, SOLICITAR_AUSENTE,
-    CONSULTAR_BASE_CONHECIMENTO, BUSCAR_CLIENTES,
+    CONSULTAR_BASE_CONHECIMENTO, BUSCAR_CLIENTES, CRIAR_AUTOMACAO,
     # dicionário de dados (metadado) e o cálculo de retorno de um agente
     CALCULAR_ROI, BUSCAR_CONJUNTOS, CONSULTAR_ESQUEMA, CONSULTAR_RESPONSAVEL, CONSULTAR_LINHAGEM,
 }

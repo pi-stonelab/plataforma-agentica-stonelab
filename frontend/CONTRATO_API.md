@@ -7,7 +7,7 @@ Não é preciso abrir nenhum arquivo `.js` do front: cada rota, campo, código d
 - **Seção 2**: convenções que valem para todas (login, erros, datas, dinheiro).
 - **Seção 3**: como ligar o front ao back-end e testar.
 - **Seção 4**: os objetos que se repetem (Agente, Mensagem, Passo...), definidos uma vez só.
-- **Seções 5 e 6**: cada rota em detalhe (Sprint 2, depois Sprint 3; a 6.6 é a tela Conectores).
+- **Seções 5 e 6**: cada rota em detalhe (Sprint 2, depois Sprint 3; a 6.6 é a tela Conectores e a 6.7 é a tela Automações).
 - **Seção 7**: dados de seed para a demo bater com o roteiro.
 - **Seção 8**: o que ainda precisa ser combinado com as outras frentes.
 
@@ -51,10 +51,22 @@ Não é preciso abrir nenhum arquivo `.js` do front: cada rota, campo, código d
 | 29 | `PUT /conectores/preferencias` | 4 | `Colaborador` e `Supervisor` | Conectores |
 | 30 | `POST /conectores/telegram/vincular` | 4 | `Colaborador` e `Supervisor` | Conectores |
 | 31 | `POST /conectores/telegram/conferir` | 4 | `Colaborador` e `Supervisor` | Conectores |
+| 32 | `GET /automacoes` | 4 | `Colaborador` e `Supervisor` (só as próprias) | Automações |
+| 33 | `POST /automacoes` | 4 | `Colaborador` e `Supervisor` | Automações (nova) |
+| 34 | `GET /automacoes/{id}` | 4 | dono da automação | Automações (detalhe e edição) |
+| 35 | `PATCH /automacoes/{id}` | 4 | dono da automação | Automações (pausar, retomar, editar) |
+| 36 | `DELETE /automacoes/{id}` | 4 | dono da automação | Automações |
+| 37 | `POST /automacoes/{id}/rodar` | 4 | dono da automação | Automações (Rodar agora, Salvar e testar) |
+| 38 | `GET /automacoes/pendencias` | 4 | `Colaborador` e `Supervisor` | Painel, barra lateral, Automações |
+| 39 | `POST /automacoes/interpretar` | 4 | `Colaborador` e `Supervisor` | Automações (nova, "Descrever em uma frase") |
+| 40 | `GET /automacoes/sugestoes` | 4 | `Colaborador` e `Supervisor` | Automações (lista e estado vazio) |
 
 **Com as rotas 1 a 9, Login, Painel e Chat funcionam com o back-end real (demo da Sprint 2).**
 As telas de Criação guiada e Monitoramento mostram uma mensagem de erro enquanto as rotas delas não existirem.
 O Painel tolera a falta de `/monitoramento/alertas`: sem ela, mostra "0 alertas".
+A tela Automações mostra uma mensagem de erro enquanto as rotas 32 a 39 não existirem. A lista tolera a falta de `/automacoes/sugestoes`
+(a rota 40): sem ela, esconde a seção de sugestões. O Painel e a barra lateral toleram a falta de `/automacoes/pendencias`: sem ela,
+não mostram a caixa "Aguardando você" nem o contador.
 
 ---
 
@@ -186,8 +198,9 @@ Na coluna "Obrig.", **sim** = o front quebra ou mostra errado sem o campo; **nã
 ```
 | Campo | Tipo | Obrig. | Observação |
 | --- | --- | --- | --- |
-| `id`, `nome`, `objetivo`, `area` | string | sim | |
-| `dono` | `{id, nome}` | sim | |
+| `id`, `nome`, `objetivo` | string | sim | |
+| `area` | string \| `null` | sim | `null` no agente geral da plataforma (`id` `ag-geral`), que não é de nenhuma área |
+| `dono` | `{id, nome}` | sim | O agente geral tem `dono: { "id": "plataforma", "nome": "Plataforma" }`. O front o reconhece por esse `id` e mostra "Da plataforma" no cartão do Painel |
 | `ferramentas` | string[] | sim | Nomes do catálogo (`ferramentas/`) |
 | `ativo` | boolean | sim | `false` = deprecado: o cartão fica cinza e só permite consultar |
 | `criado_em` | data-hora | sim | |
@@ -200,11 +213,16 @@ Na coluna "Obrig.", **sim** = o front quebra ou mostra errado sem o campo; **nã
   "id": "cv-123",
   "agente": { "id": "ag-atendimento", "nome": "Assistente de Atendimento" },
   "titulo": "Qual a situação do cliente CLI-0002?",
+  "origem": "chat",
+  "automacao_id": null,
+  "automacao_nome": null,
   "criada_em": "2026-11-12T10:00:00-03:00",
   "atualizada_em": "2026-11-12T10:01:09-03:00"
 }
 ```
-- `titulo`: primeiros 60 caracteres da primeira mensagem da pessoa. `null` enquanto a conversa está vazia (o front mostra "Nova conversa").
+- `titulo`: primeiros 60 caracteres da primeira mensagem da pessoa. `null` enquanto a conversa está vazia (o front mostra "Nova conversa"). Em conversa de automação, é o que o back-end gravou ("<nome> · dd/mm HH:MM").
+- `origem` (`"chat"` \| `"automacao"`, padrão `"chat"`): conversa aberta pela pessoa ou por uma execução de automação (6.7). Com `"automacao"`, a lista mostra o selo "Automática".
+- `automacao_id` e `automacao_nome` (`string` ou `null`): a automação que abriu a conversa, para o link "Ver automação" e o texto da faixa no topo. Ficam `null` no chat e também numa conversa automática cuja automação foi apagada (o vínculo some, a conversa continua no histórico; a faixa então mostra só "Execução automática", sem o link).
 - `atualizada_em`: hora da última mensagem (igual a `criada_em` se estiver vazia). A lista sai **da mais recente para a mais antiga** por este campo.
 
 ### 4.4 `Conversa` (resposta de `GET /conversas/{id}` e `POST /conversas`)
@@ -219,10 +237,14 @@ Na coluna "Obrig.", **sim** = o front quebra ou mostra errado sem o campo; **nã
     "ativo": true,
     "pode_executar": true
   },
+  "origem": "chat",
+  "automacao_id": null,
+  "automacao_nome": null,
   "criada_em": "2026-11-12T10:00:00-03:00",
   "mensagens": [ /* MensagemUsuario e MensagemAgente, da mais antiga para a mais nova */ ]
 }
 ```
+- `origem`, `automacao_id` e `automacao_nome`: os mesmos de 4.3. Em conversa automática o front mostra a faixa "Execução automática de <nome>" e, enquanto houver prévia (4.9) pendente ou pergunta (`tipo: "pergunta"`) sem resposta na última mensagem do agente, orienta a pessoa (a prévia bloqueia a caixa de texto; a pergunta não).
 - `agente.pode_executar` = `usuario.pode(Acao.EXECUTAR, agente)` **agora**. Com `false` (convite removido, agente desativado), a caixa de texto fica desligada mas o histórico continua visível.
 - `agente.ferramentas` vira sugestões de pergunta na conversa vazia.
 
@@ -273,6 +295,7 @@ Valores de `tipo`:
 }
 ```
 Depois, em `GET /conversas/{id}`, essa mesma mensagem volta como `MensagemAgente` (com `autor: "agente"` e `texto`).
+Toda mensagem (aqui, no histórico de `GET /conversas/{id}` e na resposta da confirmação) traz `automacao_id` (`string` ou `null`): a automação criada pelo cartão `criar_automacao` daquela resposta (6.2). Não confundir com o `automacao_id` da conversa (4.3), que é a automação que abriu a conversa.
 
 ### 4.7 `Passo` (itens de `trajetoria`, o rastro da KAN-60)
 Um objeto por passo do agente (no máximo 8):
@@ -321,15 +344,18 @@ Todos inteiros, menos `custo` (reais, simulado). São os mesmos números gravado
     { "rotulo": "Mensagem", "valor": "Olá, time..." }
   ],
   "situacao": "pendente",
+  "expira_em": "2026-11-12T21:21:00-03:00",
   "destinatario_externo": true,
   "exige_endereco_digitado": false,
   "aviso": "O destinatário é um endereço digitado, que não está no cadastro de clientes nem de funcionários. Confira o endereço antes de confirmar..."
 }
 ```
 - `campos` é só para mostrar. **Os argumentos reais ficam guardados no back-end**, ligados ao `id`: o front nunca os reenvia.
+- `expira_em` (ISO 8601 ou `null`): até quando a prévia vale. Com texto, o cartão mostra "Vale até HH:MM". Com `null`, mostra "Sem prazo para decidir": é o caso das prévias de automação, que esperam a pessoa sem vencer. Sem o campo, o cartão não mostra nada sobre prazo.
 - `destinatario_externo` (`bool`, padrão `false`): `true` quando o e-mail vai para um endereço digitado. O cartão mostra o `aviso` em destaque e só habilita "Confirmar e executar" depois de a pessoa marcar "Conferi o destinatário".
 - `exige_endereco_digitado` (`bool`, padrão `false`): `true` quando o texto leva dado sensível (ou o assistente leu conteúdo de terceiros há pouco). No lugar da caixa, o cartão mostra um campo "Digite o endereço do destinatário" e só habilita "Confirmar e executar" com o campo preenchido; quem confere o endereço é o back-end. Sempre vem junto de `destinatario_externo: true`.
 - `aviso` (texto ou `null`): orientação para mostrar acima dos campos. Em `enviar_email`, o campo "Enviado por" diz de qual conta o e-mail sai (a escolha da pessoa em Conectores).
+- Rótulo do botão de confirmar: "Confirmar e criar" quando `ferramenta` é `criar_automacao`; nas demais, "Confirmar e executar".
 - `situacao`: `"pendente"` \| `"aprovada"` \| `"cancelada"`. Depois da decisão, o back-end atualiza a mensagem original, para o histórico (`GET /conversas/{id}`) mostrar "Confirmado por você" ou "Cancelado" no lugar dos botões.
 
 ### 4.10 `Ferramenta` (itens de `GET /ferramentas` e de `Ficha.ferramentas`)
@@ -480,6 +506,7 @@ O último passo da trajetória é `acao: "CONFIRMAR"`.
 - `true`: executa a ferramenta pelo `catalogo.executar` (que **confere a permissão de novo**) com os argumentos guardados. `false`: não executa nada.
 - Muda a `situacao` da confirmação para `"aprovada"` ou `"cancelada"` na mensagem original.
 - Saída `200`: uma `RespostaAgente` (4.6) **nova**, com o resultado (`"E-mail enviado para ..."` ou `"Envio cancelado. Nada foi enviado."`) e `confirmacao: null`. O front a acrescenta ao fim da conversa.
+- `automacao_id` (`string` ou `null`), só na resposta da confirmação: o id da automação, quando a ação confirmada foi `criar_automacao` e deu certo (6.7). Nas outras ações, e quando a pessoa cancela, vem `null`. Com id, o front mostra o botão "Ver automação" abaixo da resposta, que abre `#/automacoes/<id>`. Com `null`, não mostra o botão. O id fica gravado na mensagem de resultado, então o botão continua no histórico (`GET /conversas/{id}`); se a automação for apagada, o campo volta `null`.
 - Erros: `404` (`"Confirmação não encontrada."`), `409` (`"Esta ação já foi confirmada ou cancelada."`), `403` se perdeu acesso ao agente, `422` se faltou `destinatario_conferido` num e-mail para endereço digitado, ou se o `endereco_digitado` não confere. Um e-mail pode ser barrado também pelo teto de envios (5 em 10 minutos, 20 por dia por pessoa): a resposta traz `Nada foi enviado.` e a prévia continua na fila.
 
 ### 6.3 `GET /ferramentas`
@@ -780,6 +807,158 @@ o `enviar_email` recusa e diz para a pessoa conectar a conta ou escolher outra.
 
 ---
 
+### 6.7 Automações (agentes que rodam sozinhos, na agenda da pessoa)
+A tela **Automações** (`#/automacoes`) guarda pedidos que um agente executa sozinho, num horário. Cada execução abre uma conversa
+(`origem: "automacao"`, 4.3) com as permissões de quem criou. Sem a pessoa olhando, o agente só lê e prepara: envio ou alteração
+vira prévia (4.9) **sem prazo**, e pergunta fica esperando. Tudo o que espera a pessoa aparece em "Aguardando você", sem vencer.
+
+Telas e caminhos do front (todos com hash):
+- `#/automacoes`: a lista (uma linha por automação, só nome, resumo e situação), a caixa "Aguardando você", a faixa das pausadas por problema e as sugestões. Sem nenhuma automação, o estado vazio mostra duas saídas: "Conversar para criar" e "Configurar manualmente". O botão "Nova automação" tem as mesmas duas.
+- `#/automacoes/<id>`: o detalhe (resumo, instrução, agenda, saúde, histórico, Rodar agora, pausar e retomar, Editar, Apagar). `?salva=1` mostra o aviso "Automação salva" depois de criar ou editar.
+- `#/automacoes/nova`: o formulário. `?sugestao=<id>` abre o formulário já preenchido com uma sugestão (o front busca a lista em `GET /automacoes/sugestoes` e procura o `id`). O atalho "Descrever em uma frase" usa `POST /automacoes/interpretar`.
+- `#/automacoes/<id>/editar`: o mesmo formulário, com os valores da automação.
+- "Conversar para criar" abre `#/chat/novo/<id do agente geral>?texto=Quero criar uma automação: `: uma conversa nova com o agente geral e a caixa de texto já preenchida, **sem enviar**. O parâmetro `texto` é só do front, não existe na API. O agente geral é o que tem `dono.id == "plataforma"` em `GET /agentes` (4.2: `area: null`). Sem ele na lista, o front usa o primeiro agente ativo que a pessoa pode executar (`criar_automacao` vale em qualquer conversa); sem nenhum, mostra o aviso "Você ainda não pode usar nenhum agente...".
+
+Regras de perfil: só quem usa ferramentas (`Colaborador` e `Supervisor`). `AdminGlobal`, `Auditor` e `GestorDeAcessos` recebem `403`
+em todas as rotas e não veem o item no menu. A automação é sempre da pessoa do token: a de outra pessoa responde `404`. O limite é de
+10 automações ativas por pessoa (`422` ao criar ou reativar a 11ª). Três execuções que falham em sequência pausam a automação.
+Horas e dias valem no fuso de Brasília.
+
+#### Objeto `Automacao`
+```json
+{
+  "id": "au_01", "nome": "Cobrança de segunda", "agente_id": "ag-cobranca", "agente_nome": "Cobrança e Multas",
+  "instrucao": "Liste as faturas em atraso da minha carteira e some o valor devido.",
+  "frequencia": "semanal", "dias_semana": [0], "hora": "09:00",
+  "agenda_texto": "Toda segunda às 09:00",
+  "ativa": true, "motivo_pausa": null, "falhas_seguidas": 0,
+  "proxima_execucao": "2026-12-14T09:00:00-03:00",
+  "ultima_execucao": { "id": "ae_07", "situacao": "concluida", "inicio": "2026-12-07T09:00:00-03:00", "conversa_id": "cv-81" },
+  "pendencias": 0,
+  "criada_por": "tela",
+  "criada_em": "2026-11-23T15:10:00-03:00"
+}
+```
+- `frequencia`: `"diaria"` \| `"dias_uteis"` \| `"semanal"`. `dias_semana`: números de 0 (segunda) a 6 (domingo); só vale em `"semanal"` (ao menos um dia) e vem `[]` nas outras. `hora`: `"HH:MM"`.
+- `agenda_texto`: a agenda em português, pronta para mostrar ("Todo dia às 09:00", "Dias úteis às 08:30", "Toda segunda e quinta às 09:00"). O front também monta esse texto enquanto a pessoa edita o formulário, com a mesma regra; se os dois divergirem, vale o do back-end depois de salvar.
+- `ativa` e `motivo_pausa`: com `ativa: false`, `motivo_pausa` é `"manual"` (a pessoa pausou), `"falhas_seguidas"` ou `"sem_acesso"` (perdeu o acesso ao agente). Os dois últimos viram faixa vermelha na lista. Com `ativa: true`, é `null`.
+- `proxima_execucao`: ISO 8601 com `-03:00`, ou `null` se pausada.
+- `ultima_execucao`: `null` se nunca rodou. `situacao` como em `ExecucaoAutomacao`.
+- `pendencias`: quantas execuções esperam resposta ou decisão da pessoa (inclui a da `ultima_execucao`, se for o caso).
+- `criada_por`: `"tela"` (formulário) ou `"chat"` (ferramenta `criar_automacao`, abaixo). Com `"chat"`, a lista escreve "Criada pelo chat" na linha de resumo e o detalhe mostra o selo.
+- Custo, retorno e tempo economizado **não existem** na automação (`custo`, `retorno` e `minutos_economizados` saíram; o Monitoramento cuida de custo). O front não mostra nem envia nenhum dos três.
+
+#### Objeto `ExecucaoAutomacao`
+```json
+{
+  "id": "ae_07", "automacao_id": "au_01", "conversa_id": "cv-81",
+  "origem": "agenda", "situacao": "concluida", "motivo": null,
+  "inicio": "2026-12-07T09:00:00-03:00", "fim": "2026-12-07T09:00:08-03:00"
+}
+```
+- `origem`: `"agenda"` \| `"manual"` (Rodar agora).
+- `situacao`: `"rodando"`, `"concluida"`, `"sem_novidades"` (o agente respondeu que não havia nada a relatar), `"aguardando_voce"` (pergunta ou prévia esperando), `"falhou"` ou `"negada"` (sem acesso na hora de rodar).
+- `motivo` (ou `null`): por que falhou ou foi negada. O front traduz `max_passos`, `repeticao`, `tempo`, `modelo_indisponivel`, `erro_interno`, `reinicio`, `sem_acesso`, `diretorio_indisponivel`, `registro_de_uso` e `previa_perdida`; valor desconhecido aparece sem texto.
+- `fim`: `null` enquanto `rodando` ou `aguardando_voce`. `conversa_id` pode ser `null` se a execução falhou antes de abrir a conversa.
+
+#### `GET /automacoes`
+Saída `200`: `Automacao[]` da pessoa logada, sem `execucoes`. A tela mostra na ordem recebida: sugerimos da criada há menos tempo para a mais antiga. Cada linha mostra o nome, o resumo (agenda, agente e, se for o caso, "Criada pelo chat") e uma situação, calculada no front: pausada, rodando, aguardando você (`pendencias > 0` ou última execução em `aguardando_voce`), falhou na última execução ou ativa, nessa ordem de prioridade. As pausadas por problema também aparecem numa faixa no topo, e o que espera a pessoa na caixa "Aguardando você" (a partir de `GET /automacoes/pendencias`).
+
+#### `POST /automacoes`
+```json
+{
+  "nome": "Cobrança de segunda", "agente_id": "ag-cobranca",
+  "instrucao": "Liste as faturas em atraso da minha carteira e some o valor devido.",
+  "frequencia": "semanal", "dias_semana": [0], "hora": "09:00"
+}
+```
+Saída `201`: a `Automacao` criada (`ativa: true`, `criada_por: "tela"`). `ativa` também é aceito (padrão `true`).
+- Erros: `404` se a pessoa não vê o agente (ou ele não existe); `403` se vê, mas não pode executar; `422` com mensagem em português para nome vazio ou com mais de 80 caracteres, instrução vazia ou com mais de 1000, agenda inválida, limite de 10 ativas e **dado pessoal** na instrução (CPF, cartão, e-mail ou telefone; o código do lojista, como `M00001`, pode).
+
+#### `GET /automacoes/{id}`
+Saída `200`: a `Automacao` mais `execucoes: ExecucaoAutomacao[]`, as 20 últimas, da mais recente para a mais antiga. `404` se não existe ou é de outra pessoa.
+A tela de detalhe consulta esta rota a cada poucos segundos enquanto a `ultima_execucao` está `"rodando"`, até terminar.
+
+#### `PATCH /automacoes/{id}`
+Corpo parcial: só os campos que a pessoa mudou (`nome`, `agente_id`, `instrucao`, `frequencia`, `dias_semana`, `hora`, `ativa`). O front **não reenvia** o `agente_id` se ele não mudou, para não revalidar um agente que a pessoa já não pode usar.
+`dias_semana: []` com `frequencia` diferente de `"semanal"` é válido. Saída `200`: a `Automacao` (sem `execucoes`; o front mantém o histórico que já tinha).
+- Reativar (`ativa: true`) zera `falhas_seguidas` e `motivo_pausa` e recalcula `proxima_execucao`. Pausar (`ativa: false`) grava `motivo_pausa: "manual"`.
+- Mudar o `agente_id` ou a `instrucao` vale a partir da próxima execução.
+- Mesmos erros do `POST`, mais `404`.
+
+#### `DELETE /automacoes/{id}`
+Saída `204`. Descarta as prévias pendentes das execuções dela. As conversas já geradas continuam no Chat da pessoa. `404` se não existe ou é de outra pessoa.
+
+#### `POST /automacoes/{id}/rodar`
+Sem corpo. Saída `202`: uma `ExecucaoAutomacao` com `situacao: "rodando"` e `origem: "manual"`. O resultado sai depois, e a tela acompanha com `GET /automacoes/{id}`.
+Funciona também com a automação pausada (serve para testar antes de ativar).
+
+#### `GET /automacoes/pendencias`
+```json
+{
+  "total": 1,
+  "itens": [
+    {
+      "automacao_id": "au_02", "automacao_nome": "Multas de segunda", "execucao_id": "ae_11", "conversa_id": "cv-84",
+      "tipo": "pergunta", "desde": "2026-12-07T09:00:08-03:00"
+    }
+  ]
+}
+```
+- `tipo`: `"pergunta"` (o agente precisa de uma informação) ou `"confirmacao"` (prévia esperando decisão). A ordem é da mais antiga para a mais nova. Sem prazo para nenhuma.
+- A barra lateral consulta esta rota a cada minuto e a cada troca de tela para mostrar o contador no item Automações (9+ acima de nove). O Painel mostra as três primeiras.
+
+#### `GET /automacoes/sugestoes`
+Pedidos prontos para a pessoa começar, de 3 a 6, conforme a área do cargo e os agentes que ela executa. Não grava nada. Precisa ser declarada **antes** de `GET /automacoes/{id}`, senão `sugestoes` é lida como um id.
+```json
+[
+  {
+    "id": "faturas-vencidas", "titulo": "Faturas vencidas",
+    "descricao": "Toda segunda, a lista das faturas em atraso da sua carteira e o valor devido.",
+    "nome": "Faturas vencidas da carteira",
+    "instrucao": "Liste as faturas em atraso da minha carteira e some o valor devido.",
+    "frequencia": "semanal", "dias_semana": [0], "hora": "09:00",
+    "agente_id": "ag-cobranca", "agente_nome": "Cobrança e Multas"
+  }
+]
+```
+- `titulo` e `descricao` são o texto do cartão; `nome`, `instrucao`, `frequencia`, `dias_semana`, `hora` e `agente_id` preenchem o formulário quando a pessoa clica ("O formulário abre já preenchido"). `agente_nome` aparece no rodapé do cartão, junto da agenda. Sugestão cujo agente a pessoa não executa traz o agente geral.
+- `id` é estável (texto curto): vai na rota `#/automacoes/nova?sugestao=<id>`.
+- O front esconde a sugestão cujo `nome` é igual ao de uma automação que a pessoa já tem. Se a rota falhar, a lista esconde a seção e continua funcionando.
+- Sem dado pessoal em nenhum texto.
+
+#### Criar automação pelo chat (ferramenta `criar_automacao`)
+Não é uma rota: é uma ferramenta de escrita em duas fases, disponível em toda conversa de chat (nunca dentro de uma automação). O agente pede, o back-end monta a prévia e a pessoa confirma no cartão de sempre (4.9, com `expira_em: null`).
+- Campos da prévia, nesta ordem: `Nome`, `Agente`, `Quando` (a agenda em português), `O que faz` e, só se o agente deduziu parte da agenda, `Deduzi`. Com dedução, o `aviso` é "Confira a agenda: eu deduzi parte dela.". Sem a agenda, o agente faz uma pergunta (`tipo: "pergunta"`).
+- Ao confirmar, a resposta de `POST /conversas/{id}/confirmacoes/{cid}` (6.2) traz o texto `Pronto. A automação "<nome>" vai rodar <agenda em minúsculas>. Ela aparece em Automações.` e `automacao_id`. A automação nasce com `criada_por: "chat"` e roda com o agente da conversa.
+- O botão do cartão diz "Confirmar e criar" e, depois, a resposta mostra "Ver automação".
+
+#### `POST /automacoes/interpretar`
+Lê uma frase e devolve uma sugestão para o formulário. Não grava nada.
+```json
+{ "frase": "Toda segunda às 9h, liste as faturas em atraso da minha carteira e some o valor devido." }
+```
+Saída `200`:
+```json
+{
+  "sugestao": {
+    "nome": "Faturas em atraso da carteira", "agente_id": "ag-cobranca",
+    "instrucao": "Liste as faturas em atraso da minha carteira e some o valor devido.",
+    "frequencia": "semanal", "dias_semana": [0], "hora": "09:00"
+  },
+  "entendimento": "Entendi assim: toda segunda às 09:00, o agente Cobrança e Multas recebe este pedido: Liste as faturas em atraso da minha carteira e some o valor devido.",
+  "deducoes": [],
+  "confianca": "alta"
+}
+```
+- `frase`: até 500 caracteres, sem dado pessoal (`422`, mesma mensagem do `POST /automacoes`).
+- `entendimento`: o texto que o front mostra em "Entendi assim". O front tira o prefixo `Entendi assim:` e põe a primeira letra em maiúscula.
+- `deducoes`: o que a frase não dizia e o back-end escolheu, em frases curtas ("você não disse o horário: usei 09:00"). Cada uma aparece marcada como "deduzido".
+- `confianca`: `"alta"` ou `"baixa"` (duas deduções ou mais). Com `"baixa"`, o quadro "Entendi assim" ganha o destaque de dúvida.
+- A pessoa sempre confere e ajusta antes de salvar: a sugestão nunca cria a automação sozinha.
+
+---
+
 ## 7. Dados de seed para a demo
 
 ### 7.1 Back-end real: contas vindas do diretório do mock
@@ -821,13 +1000,14 @@ Senha de todas: `stone123` (dado sintético, só para a demo).
 
 | id | Nome | Área | Dono | Convidados | Ferramentas | Ativo |
 | --- | --- | --- | --- | --- | --- | --- |
+| `ag-geral` | Assistente Geral | (nenhuma) | plataforma | todos (público) | as 5 ativas do `ag-atendimento` e `enviar_email` (`criar_automacao` entra em toda conversa de chat, de qualquer agente, sem estar nesta lista) | sim |
 | `ag-atendimento` | Assistente de Atendimento | AtendimentoCliente | u-bruno | u-carla | as 5 ativas (`consultar_cliente`, `consultar_transacoes_cliente`, `calcular_multa_atraso`, `consultar_endereco_cep`, `solicitar_ferramenta_ausente`) | sim |
 | `ag-cobranca` | Cobrança e Multas | Financeiro | u-diego | | `consultar_cliente`, `consultar_transacoes_cliente`, `calcular_multa_atraso`, `listar_faturas_em_atraso`, `solicitar_ferramenta_ausente` | sim |
 | `ag-chamados` | Resumo de Chamados | AtendimentoCliente | u-carla | | `consultar_cliente`, `listar_tickets_cliente`, `consultar_ticket`, `solicitar_ferramenta_ausente` | sim |
 | `ag-relatorio` | Relatório Semanal Financeiro | Financeiro | u-fernanda | u-diego | `resumir_receita_periodo`, `consultar_transacoes_cliente`, `enviar_email`, `solicitar_ferramenta_ausente` | sim |
 | `ag-conciliacao` | Conciliação de Transações (v1) | Financeiro | u-ana | | `consultar_transacoes_cliente` | **não** |
 
-Objetivos dos agentes, na mesma ordem:
+Objetivos dos agentes, na mesma ordem (o do `ag-geral` é "Responde dúvidas usando as ferramentas que o seu cargo libera."):
 1. "Tira dúvidas sobre clientes, transações, multas e endereços durante o atendimento."
 2. "Calcula multa e juros de faturas em atraso e consulta o histórico do lojista."
 3. "Resume os chamados abertos de um cliente antes do contato."
@@ -839,6 +1019,9 @@ Observações:
 - No mock, `enviar_email` funciona (para demonstrar a confirmação). No back-end real ela continua `planejada` até a Sprint 3.
 - No mock, **Conectores** parte com a Carla (`u-carla`) já ligada ao Google Agenda (só leitura), ao Google Drive e a um SMTP próprio (`smtp.stonelab.test`); o Jira aparece como "não configurado". "Conectar" liga a conta na hora e volta para `#/conectores?conectado=<conta>`; o SMTP aceita os provedores conhecidos (Gmail, Yahoo e iCloud) sem falar com ninguém e, com servidor informado, só `.test` ou `.example`; o Telegram vincula na segunda conferência. Pedir "envie o resumo por e-mail para contador@escritorio.example" mostra a confirmação de destinatário externo.
 - No mock, o `CLI-0007` simula o core de pagamentos fora do ar (`integracao_indisponivel`), para mostrar um alerta.
+- No mock, **Automações** parte assim: a Carla tem "Multas de segunda" (com uma pergunta esperando resposta), "Chamados abertos da manhã" e "Liquidações que falharam" (pausada depois de 3 falhas, com a faixa vermelha); o Diego tem "Resumo da semana por e-mail" (uma prévia de e-mail esperando confirmação, sem prazo, que bloqueia a caixa de texto da conversa), "Cobrança de segunda" e "Contestações perto do prazo" (pausada por ele); a Fernanda tem "Relatório de sexta"; o Bruno não tem nenhuma (mostra o estado vazio com as duas saídas e as sugestões); Ana e Gabriela não veem a tela. "Rodar agora" cria uma execução "rodando" que termina cerca de 5 segundos depois, com uma conversa gerada pelo motor do mock (pedir multa sem valor vira pergunta; agente com `enviar_email` vira prévia). Não há agendador: a próxima execução só é calculada. A leitura da frase usa regras simples (dias, horas e o agente com mais palavras em comum) e escreve as deduções.
+- No mock, as **sugestões** vêm da área da pessoa (Financeiro: faturas vencidas, contestações perto do prazo, liquidações que falharam e, só para o Supervisor, resumo da semana; Atendimento: chamados parados, resumo dos chamados da semana, lojistas sem contato recente) e somem quando a pessoa já tem uma automação com o mesmo nome.
+- No mock, **criar pelo chat** funciona em qualquer agente: um pedido com agenda ("Quero criar uma automação: toda segunda às 9h, liste as faturas em atraso da minha carteira") vira o cartão "Criar automação" e, ao confirmar, a automação aparece na lista com "Criada pelo chat" e o botão "Ver automação" leva até ela. Um pedido sem horário vira uma pergunta ("Quando a automação deve rodar?"), e sem o que fazer, a pergunta é "O que o agente deve fazer nessa agenda?". A resposta continua o mesmo pedido: o mock junta a mensagem original com o que a resposta pediu, tira a parte da agenda e dá o nome a partir do trecho mais novo (a resposta só com a agenda mantém o pedido original). A confirmação devolve `automacao_id` e o mock grava `criada_por: "chat"`.
 
 ---
 
@@ -853,3 +1036,4 @@ Observações:
 | 5 | `uso_mes` em `/me` já na Sprint 2 | Back-end | Barato de calcular; liga o aviso de 80% em todas as telas |
 | 6 | Tela do `GestorDeAcessos` (atribuir e remover perfis) | PO e Interface | Ainda não desenhada: hoje o Painel só mostra um aviso para esse perfil |
 | 7 | Eventos que viram alerta (`eventos_erro`) | Enrico | Formato de 6.5 |
+| 8 | Mensagem enviada numa conversa automática com prévia pendente | Back-end | O front bloqueia a caixa de texto; sugerimos recusar com `409` e mensagem fixa, para o bloqueio valer também fora da interface |

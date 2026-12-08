@@ -1,6 +1,6 @@
 # plataforma
 
-Ações sobre a própria plataforma, como pedir uma ferramenta que ainda não existe.
+Ações sobre a própria plataforma, como pedir uma ferramenta que ainda não existe ou criar uma automação.
 
 ## Como escolher
 
@@ -14,6 +14,7 @@ usuário]
 ## Para quem mantém
 
 - Integrações da área: nenhuma.
-- Ferramentas (1):
+- Ferramentas (2):
+  - `criar_automacao` (escrita com confirmação)
   - `solicitar_ferramenta_ausente` (escrita)
 - [preencher: pendências da área]

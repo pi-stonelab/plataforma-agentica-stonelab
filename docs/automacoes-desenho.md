@@ -1,158 +1,83 @@
-# Automações: desenho escrito (Sprint 3)
+# Automações: como funcionam
 
-Este arquivo descreve como uma automação pode funcionar. Não há código dela. A implementação é da Sprint 3.
+Uma automação é um agente que roda sozinho, numa agenda, em nome de quem a criou. A pessoa escreve o que quer numa frase, a plataforma mostra o que entendeu ("Entendi assim: ...") e a pessoa confirma ou corrige. Cada execução vira uma conversa marcada como automática. Quando o agente faz uma pergunta ou monta uma prévia de escrita, a execução fica "aguardando você", sem prazo, até a pessoa responder.
 
-Uma automação é um agente que roda sozinho, em horários marcados, no lugar da pessoa que o criou. Exemplo do DOC-MOCK §9
-(pedido 1): a analista de cobrança quer que, toda segunda, o sistema ache as faturas vencidas há mais de cinco dias e
-escreva as mensagens de lembrete, para ela conferir antes de enviar.
+Os exemplos vêm dos pedidos de onboarding do DOC-MOCK §9: cobrança toda segunda, aviso diário de chargeback perto do prazo, relatório de sexta do supervisor e conferência diária das liquidações que falharam. Este arquivo descreve o que existe no código. O formato das rotas está em `frontend/CONTRATO_API.md` (§6.7).
 
-## O que tem fonte e o que é proposta
+Ficou fora, por decisão do Pedro: aviso pelos conectores (Telegram, Slack e e-mail). Os alertas aparecem só dentro da plataforma (selo na barra lateral, faixa "Aguardando você" e aviso no cartão). Também não existe gatilho por evento, agenda mensal nem tratamento de feriado (dias úteis são de segunda a sexta).
 
-Leia sempre com esta divisão em mente.
+## Regras de segurança
 
-Com fonte:
+- O dono é lido de novo a cada execução (`montar_acesso`). Funcionário desligado ou afastado, perfil fora da lista ou agente que ele não executa mais: a execução fica `negada`, a automação é pausada com `motivo_pausa = "sem_acesso"` e as prévias pendentes dela são descartadas.
+- O acesso ao agente é conferido por `executar_agente` (`@exige_permissao(Acao.EXECUTAR)`), numa `Plataforma` nova a cada execução, como no chat.
+- Sem ninguém olhando, escrita direta não roda. `catalogo.ferramentas_para_automacao` tira da lista as ferramentas de escrita que agem na hora. As de escrita em duas fases ficam, porque só geram a prévia. Leitura e cálculo ficam.
+- Cada execução tem um `execucao_id` próprio, que vai ao evento de acesso, ao contexto das ferramentas, ao registro de chamadas, ao `uso_modelo` e à linha de `automacao_execucoes`.
+- A instrução vai ao agente como a pergunta do turno. Ela não pode trazer CPF, cartão, e-mail nem telefone: a detecção é a de `ferramentas/mascara.py` (`contem_dado_pessoal`) e a resposta é 422 com mensagem fixa, que não repete o dado. O código de lojista (`M00001`) é permitido, porque o catálogo confere a carteira a cada chamada. O mesmo vale para o nome e para a frase da criação.
+- Os logs levam só ids e situação. Nunca a instrução nem a resposta.
+- Perfis sem ferramentas (`AdminGlobal`, `Auditor`, `GestorDeAcessos`) não usam as rotas (403 genérico). Automação de outra pessoa responde 404.
 
-- Os pedidos 1, 3, 4 e 6 do onboarding do DOC-MOCK §9 pedem execução agendada: cobrança toda segunda (pedido 1), aviso
-  diário de chargeback a 2 dias do prazo (pedido 3), relatório de sexta do supervisor (pedido 4) e conferência diária
-  das liquidações que falharam (pedido 6). Os comentários K28-ATU e K69-EXC da KAN-69 dizem que essa execução "fica só
-  descrita". Por isso este arquivo existe e não há código.
-- Nenhuma ação sai sem confirmação humana (DOC-MOCK §9, pedido de borda sobre aprovar acordos sozinho). Os pedidos 1 e 6
-  já trazem a confirmação da analista.
-- O agente roda com as permissões de quem o usa, não de quem o criou (KAN-28, KAN-69 E24; `CLAUDE.md` da raiz).
-- O registro de cada chamada de ferramenta não guarda conteúdo, e a auditoria guarda só o id da pessoa
-  (`ferramentas/governanca.py`, `seguranca/`).
-- A única automação com decisão própria é outra: os pedidos de ferramenta ausente acumulam e vão uma vez por semana
-  para um card único do Jira (BRIEFING, decisão 12). Hoje só existe o marcador no código
-  (`solicitar_ferramenta_ausente` guarda até 1000 pedidos em memória).
+## Agenda e agendador
 
-Proposta do orquestrador, sem fonte no projeto (o Pedro decide):
+A frequência é `diaria`, `dias_uteis` ou `semanal` (com os dias, de 0 = segunda a 6 = domingo). A hora é `HH:MM` no horário de Brasília (fuso fixo, -03:00). A próxima execução é guardada em UTC. As contas ficam em `app/agenda.py`, que só tem funções puras.
 
-- Tudo que vem depois sobre tabelas, quem dispara, limites e riscos. Os números estão marcados como sugestão.
-- O que o back-end é obrigado a fazer em cada execução. Isso vem da regra de permissão de quem usa, mas o desenho
-  concreto é nosso.
+O `Agendador` (`app/agendador.py`) roda dentro do processo da API. A cada ciclo (30 s por padrão, `AUTOMACOES_INTERVALO_SEGUNDOS`) ele busca as automações ativas que venceram e reserva cada uma com uma atualização condicional da `proxima_execucao`. Se outra instância já reservou, nenhuma linha muda e a automação é pulada. A nova data parte de agora, então rodada perdida (API fora do ar) não é recuperada. A linha da execução nasce com `situacao = "rodando"` antes de a rodada começar, e a rodada vai para um pool de 2 threads. O semáforo do `LLMClient` continua limitando as chamadas ao modelo.
 
-## Gatilhos
+Na subida, o que ficou "rodando" de uma API que caiu vira `falhou` com `motivo = "reinicio"`. Esse caso não conta como falha da automação. `AUTOMACOES_LIGADAS=false` desliga só a agenda: as rotas e o "rodar agora" seguem funcionando. Mantenha um único processo do uvicorn.
 
-Só um gatilho na Sprint 3: agenda. Frequências dos pedidos de exemplo: diária e semanal, num dia da semana e hora.
+## Uma execução
 
-Fica de fora, por não ter pedido nas fontes: gatilho por evento (por exemplo, chamado novo) e execução manual de teste.
-A execução manual ("rodar agora") ajudaria a conferir a automação antes de agendar; sugestão, sem fonte.
+`executar_automacao` (`app/automacoes.py`) abre uma conversa com `origem = "automacao"`, título "<nome> · dd/mm HH:MM" e a instrução como mensagem da pessoa. O prompt de sistema ganha um trecho fixo (`AVISO_DE_AUTOMACAO`): a execução é agendada, ninguém está olhando, escrita só como prévia e, sem nada a relatar, a resposta começa com "SEM NOVIDADES". O motor do agente não muda. A situação da execução sai assim:
 
-Uma automação só existe se o agente existe e o dono ainda pode executá-lo. Se o agente é pausado, apagado ou muda
-de visibilidade de um jeito que tira o acesso do dono, a automação para (ver "Permissões").
+- prévia pendente ou pergunta do agente: `aguardando_voce`;
+- resposta que começa com "SEM NOVIDADES": `sem_novidades`;
+- outra resposta final: `concluida`;
+- turno que bateu no limite (passos, repetição, tempo ou modelo fora do ar): `falhou`, com o motivo do turno;
+- dono sem acesso: `negada`;
+- erro inesperado: `falhou` com `motivo = "erro_interno"`. Diretório de funcionários fora do ar (`diretorio_indisponivel`) e uso do modelo que não pôde ser gravado (`registro_de_uso`) também são falhas.
 
-## Quem roda e com que permissão
+A cada `falhou` soma uma falha seguida, e as outras situações zeram a conta. Com 3 falhas seguidas a automação é pausada (`motivo_pausa = "falhas_seguidas"`) e o alerta aparece na tela. Reativar zera as falhas e recalcula a próxima execução.
 
-A execução é em nome do dono da automação, com o cargo que ele tem na hora da execução. O cargo do dia da criação
-não vale.
+"Rodar agora" (`POST /automacoes/{id}/rodar`) cria a execução com `origem = "manual"`, responde 202 e funciona também com a automação pausada. Com uma rodada dela ainda em andamento, responde 409.
 
-A cada execução, o back-end faz o mesmo que em um pedido do chat (`seguranca/CLAUDE.md`, "O que o back-end chama a
-cada pedido"). Nada da execução anterior é reaproveitado:
+## Pendências e prévias sem prazo
 
-1. Relê o dono no banco e no diretório do mock. Se o funcionário está `desligado` ou `afastado`, ou o perfil não
-   existe mais, a execução não acontece. A automação é pausada e vira um evento de acesso negado.
-2. Monta `seguranca.Usuario` e `governanca.Usuario` (por `governanca.usuario_do_cargo`) com o cargo e as carteiras de
-   agora. Se o cargo mudou, o escopo muda junto.
-3. Cria uma `Plataforma` nova, carrega o agente com `carregar_agente` e confere `Acao.EXECUTAR` no agente. Negado:
-   a execução não acontece e a automação é pausada.
-4. Gera um `execucao_id` novo, que vai ao evento, ao `contexto` das ferramentas e ao registro. É o fio que liga os
-   três.
-5. Roda `rodar_turno` com a pergunta fixa da automação. Os limites do motor valem como no chat: 10 passos, 3
-   repetições da mesma chamada e 120 s (`agentes/CLAUDE.md`).
-6. Guarda o resultado, o `tipo` e o `motivo` do `Turno` e a `trajetoria` (sem conteúdo).
+As execuções seguem rodando mesmo com pendência aberta. `GET /automacoes/pendencias` lista, da mais antiga para a mais nova, o que espera o dono (`pergunta` ou `confirmacao`). Quando a pessoa responde pela conversa, `atualizar_execucao_da_conversa` recalcula a situação: segue `aguardando_voce` se há nova pergunta ou prévia na fila, senão vira `concluida`. Numa conversa automática com prévia esperando, `POST /conversas/{id}/mensagens` responde 409 até a pessoa decidir o cartão.
 
-O catálogo e a ferramenta continuam fazendo as outras checagens: categoria de dado do cargo, lojista na carteira, janela
-de dias e máscara. Uma automação não vê nada que o dono não veria ao perguntar no chat.
+A prévia montada por uma automação não expira (`expira_em` sai `null` e a tela mostra "Sem prazo para decidir"), tem limite próprio de 50 por pessoa e é guardada na tabela `confirmacoes_pendentes`, cifrada com a `CHAVE_CREDENCIAIS`, para sobreviver a um reinício (`app/confirmacoes_banco.py`). Sem a chave ela fica só em memória e some se a API reiniciar. Nesse caso a execução fecha como `concluida` com `motivo = "previa_perdida"` na próxima leitura das pendências. A linha sai do banco quando a prévia é confirmada, cancelada ou descartada. A prévia do chat continua só em memória e vale 15 minutos.
 
-## Só leitura e rascunho
+A prévia é descartada quando a automação é apagada ou quando o dono perde o acesso. O cartão passa a "cancelada" e o conteúdo é apagado.
 
-Sem alguém olhando, nenhuma escrita roda. A automação:
+## Criar pelo chat
 
-- usa só ferramentas com `acesso` igual a `leitura` ou `calculo`;
-- nunca usa ferramenta de escrita, mesmo que o agente a liste. Escrita hoje é inativa em todo caso, e a regra
-  "o agente propõe, a pessoa confirma" (`CLAUDE.md` da raiz) continua valendo;
-- entrega um rascunho ou um resumo para o dono ler e decidir. É o que os pedidos 1 e 6 descrevem.
+A pessoa pode pedir a automação conversando: a ferramenta `criar_automacao` (área `plataforma`) existe em todo agente que a pessoa usa, sem constar na lista salva dele (`FERRAMENTAS_DA_PLATAFORMA_NO_CHAT` em `app/orquestrador.py`). Ela é escrita em duas fases: o agente monta a prévia (Nome, Agente, Quando, O que faz e, se deduziu a agenda, Deduzi) e só a confirmação cria a automação. O agente da automação é o da conversa.
 
-O catálogo não tem hoje uma função que filtre as ferramentas de um agente pelo campo `acesso`. Quem implementar escreve
-essa função em `ferramentas/catalogo.py` (é nossa) e a usa antes de chamar `rodar_turno`. Sem ela, o filtro ficaria
-espalhado no back-end.
+- A ferramenta e a rota `POST /automacoes` chamam o mesmo serviço, `automacoes.criar_automacao`: as mesmas validações, o limite de 10 ativas e a conferência de que a pessoa executa o agente. A ferramenta chega ao back-end pelo ponto de encaixe `ferramentas/automacoes_da_plataforma.py`, ligado por `app/automacoes_do_chat.py` no `lifespan`; sem ele ela responde `integracao_indisponivel`.
+- Dado pessoal no pedido, na frase da agenda ou no nome é recusado com mensagem fixa, antes de montar a prévia.
+- `POST /conversas/{id}/confirmacoes/{cid}` devolve `automacao_id` (o id da criada, `null` em qualquer outra ação ou ao cancelar). O id fica na mensagem de resultado (`mensagens.automacao_id`), e `GET /conversas/{id}` o traz em cada mensagem (`null` onde não há). Apagar a automação zera o campo.
+- Uma execução automática nunca recebe `criar_automacao` (`catalogo.NAO_RODAM_EM_AUTOMACAO`): sai da lista na rodada e também quando a pessoa responde pelo chat uma conversa automática.
+- `criada_por` guarda `"tela"` ou `"chat"` e a lista de automações a devolve.
 
-## Limites (sugestão, sem fonte)
+## Sugestões
 
-Os números abaixo são ponto de partida. A QA ajusta depois de medir o modelo, como nos limites da KAN-38.
+`GET /automacoes/sugestoes` (`app/sugestoes_automacao.py`, declarada antes de `/automacoes/{id}`) devolve de 3 a 6 pedidos recorrentes da área do cargo, prontos para criar: `id`, `titulo`, `descricao`, `nome`, `instrucao`, `frequencia`, `dias_semana`, `hora`, `agente_id` e `agente_nome`. São modelos fixos, tirados do DOC-MOCK §9 e dos casos do mock, sem dado pessoal (os lojistas são códigos de exemplo, e a descrição diz para trocá-los). Um modelo só aparece se o cargo alcança todas as ferramentas que o pedido usa, e o agente é um que a pessoa executa e que tem essas ferramentas, escolhido como em `/interpretar`; sem um que combine, o agente geral. Perfis sem ferramentas recebem 403.
 
-- Frequência mínima de uma vez por dia. Os exemplos do DOC-MOCK são diários ou semanais.
-- Um número máximo de automações ativas por pessoa. O valor fica para o Pedro e a Milene (produto) decidirem.
-- Parar a automação depois de algumas falhas seguidas (limite de passos, repetição, tempo ou modelo indisponível), com um
-  aviso ao dono. Hoje o aviso ao dono não existe (V5 em `docs/decisoes.md`), então a primeira versão pode só mostrar o
-  estado na tela.
-- Nenhuma execução atrasada é recuperada. Se o servidor ficou parado na segunda de manhã, a automação roda uma vez na
-  próxima janela, não várias.
-- O uso do modelo de cada execução conta no limite de gasto da pessoa (KAN-16: aviso em 80%, aprovação do gestor para
-  passar). Os valores do limite não têm fonte.
+## Sem custo nem retorno
 
-## Auditoria e rastro
+A automação não calcula custo, projeção mensal nem retorno em horas: o campo `minutos_economizados` saiu do banco e da API. O custo simulado por execução continua no `uso_modelo`, que é do Monitoramento.
 
-Cada execução deixa o mesmo rastro de um turno de chat, com uma marca a mais:
+## Criação a partir de uma frase
 
-- Evento de acesso (`Plataforma.autorizar`) com o `execucao_id`.
-- Um registro por chamada de ferramenta (13 campos, sem argumentos nem dados).
-- A `trajetoria`, com ação e nome, sem conteúdo.
-- Uma marca de origem "automacao" ao lado do `execucao_id`. O DOC-MOCK §5.2 pede o canal no evento de auditoria (tela,
-  API ou agente). "Automação" seria um valor novo (proposta).
+`POST /automacoes/interpretar` (`app/interpretar_automacao.py`) devolve a sugestão, o texto "Entendi assim: ...", as deduções e a confiança. A agenda sai sempre de regras: "todo dia", "dias úteis", "de segunda a sexta", nomes de dias, horas ("9h", "9:30", "8h da manhã"). O que a frase não diz vira dedução (sem horário, 09:00; sem frequência, dias úteis), e duas deduções ou mais deixam a confiança baixa. O agente é o que tem mais palavras em comum com a frase, entre os que a pessoa executa. Empate ou nenhum: o agente geral, com dedução. Com o modelo real (`LLM_MODO` diferente de `mock`), uma chamada de até 60 s reescreve o nome e a instrução, e o uso fica em `uso_modelo` com `conversa_id = "interpretar"`. Se o modelo falhar ou devolver algo sem JSON válido ou com dado pessoal, o nome e a instrução vêm da frase sem a parte da agenda.
 
-O resultado em si pode conter dado do lojista, já mascarado. A sugestão é guardá-lo como mensagem numa conversa do dono
-(tabelas `conversas` e `mensagens`, já previstas), marcada como automática, para o dono ler quando entrar. Quanto tempo
-guardar: SEM FONTE (o prazo de retenção está em branco no código e nos cards).
+## Auditoria e tabelas
 
-## Tabelas novas (sugestão)
+O ciclo de vida vai para a tabela `auditoria`, só com ids: `AUTOMACAO_CRIADA`, `AUTOMACAO_EDITADA`, `AUTOMACAO_ATIVADA`, `AUTOMACAO_PAUSADA_MANUAL`, `AUTOMACAO_PAUSADA_FALHAS_SEGUIDAS`, `AUTOMACAO_PAUSADA_SEM_ACESSO`, `AUTOMACAO_APAGADA` e `AUTOMACAO_EXECUTADA` (com o `execucao_id`).
 
-Duas, para o back-end avaliar. Nomes seguem o resto do projeto.
+Tabelas novas, criadas pelo `create_all`: `automacoes` (com `criada_por`), `automacao_execucoes` e `confirmacoes_pendentes`. As colunas `origem` e `automacao_id` de `conversas` e a coluna `automacao_id` de `mensagens` são novas numa tabela existente. Sem Alembic, quem já tem banco apaga o banco e roda o seed de novo.
 
-- `automacoes`: id, `agente_id`, `dono_id`, `agenda` (dia e hora), `pergunta` (texto fixo, sem dado de lojista), `ativa`,
-  `ultima_execucao`, `motivo_pausa`.
-- `automacao_execucoes`: id, `automacao_id`, `execucao_id`, `quando`, `tipo`, `motivo`.
+## Pontos de atenção
 
-A `pergunta` é texto escrito pelo dono. Ele não pode trazer código de lojista nem dado pessoal; o agente descobre o que
-ler por conta própria, dentro da carteira do dono. Quem valida isso na criação: SEM FONTE.
-
-## O que a automação reaproveita
-
-- O motor `rodar_turno` e seus limites (`agentes/`). Nada novo no motor.
-- O catálogo, a governança e a máscara (`ferramentas/`). Só a função de filtro por `acesso`, acima.
-- A `Plataforma` por pedido, `carregar_agente`, `autorizar` e o gancho `ao_registrar` (`seguranca/`).
-- O `montar_acesso` e o `LLMClient` que o back-end ainda vai escrever. A automação é mais um chamador deles.
-- A tabela de auditoria, as de execução de ferramenta e as de conversa e mensagem que o `CLAUDE.md` da raiz prevê.
-
-Quem agenda: o `CLAUDE.md` do Marcelo deixa de fora Redis e Celery de propósito (a meta final é um Raspberry Pi). A saída
-mais simples, e só uma sugestão, é um laço no processo do back-end, iniciado no `lifespan`, que a cada minuto olha as
-automações vencidas e roda uma por vez. Com uma instância só, um bloqueio no banco basta para não rodar a mesma
-automação duas vezes. A escolha é do Marcelo e da Isabel.
-
-## Riscos
-
-- Texto de terceiros dentro de uma execução sem ninguém olhando. Um nome fantasia ou uma mensagem de chamado pode trazer
-  instrução (cenário 7). A defesa é a de sempre (dado de terceiros vem como dado, máscara, só leitura), e vale mais aqui
-  porque ninguém vê o erro na hora.
-- Permissão que muda. O dono sai da equipe ou muda de cargo. A releitura a cada execução resolve; sem ela, a automação
-  seguiria com o poder antigo.
-- Uso demais do modelo. Muitas automações no mesmo horário competem com o chat. O planejado para o `LLMClient` é limitar
-  cerca de 8 chamadas ao mesmo tempo (`CLAUDE.md` do Marcelo); as automações precisam respeitar a mesma fila e, de preferência,
-  ceder lugar ao chat.
-- Rascunho que vira ação sem querer. Se um dia houver ferramenta de escrita, ela continua fora das automações até haver
-  confirmação por execução. Decisão para depois.
-- Execução duplicada depois de reinício. Quem implementar precisa registrar a execução antes de rodar.
-- Automação esquecida. Sem aviso ao dono (V5), uma automação que falha sempre só aparece na tela. Mostrar o estado da
-  última execução ajuda.
-- Automação do sistema (pedidos de ferramenta ausente) roda sem pessoa dona. Ela não pode usar a regra "permissão de
-  quem usa". Tem de ser tratada à parte, com identidade da plataforma e só os campos agregados do pedido (sem texto
-  livre), como a regra do Telegram da KAN-49 pede para avisos.
-
-## Perguntas para o Pedro e o grupo
-
-1. A Sprint 3 inclui código de automação, ou o desenho escrito já atende ao "fica só descrita" do Jira?
-2. Quem implementa: Marcelo e Isabel (agenda, tabelas) com o Pedro (filtro de ferramentas) e Christopher e Isack (nada no
-   motor)?
-3. A pessoa recebe o resultado só na interface? E-mail ou Telegram para essa finalidade não têm fonte.
-4. Quantas automações por pessoa, e com que frequência mínima?
-5. O resultado fica quanto tempo guardado?
+- Texto de terceiros dentro de uma execução sem ninguém olhando (um nome fantasia ou uma mensagem de chamado pode trazer instrução, cenário 7). A defesa é a de sempre: dado de terceiros vem como dado, a máscara e só leitura ou prévia. Vale mais aqui porque ninguém vê o erro na hora.
+- Muitas automações no mesmo horário competem com o chat pelo modelo. O pool tem 2 threads e o `LLMClient` limita cerca de 8 chamadas ao mesmo tempo.
+- Quem responde uma pergunta numa conversa automática fala com o agente como no chat: nesses turnos a prévia vale 15 minutos, porque a pessoa está presente, e a lista de ferramentas só perde `criar_automacao`.
+- A automação do sistema (pedidos de ferramenta ausente, uma vez por semana num card do Jira) continua só como marcador no código. Ela não tem pessoa dona e precisaria de tratamento à parte.

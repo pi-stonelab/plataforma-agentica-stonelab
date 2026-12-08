@@ -214,6 +214,17 @@ export const api = {
   vincularTelegram: () => post("/conectores/telegram/vincular"),
   conferirTelegram: () => post("/conectores/telegram/conferir"),
 
+  // Automações: agentes que rodam sozinhos numa agenda
+  automacoes: () => get("/automacoes"),
+  automacao: (id) => get(`/automacoes/${id}`),
+  criarAutomacao: (dados) => post("/automacoes", dados),
+  editarAutomacao: (id, dados) => patch(`/automacoes/${id}`, dados),
+  apagarAutomacao: (id) => apagar(`/automacoes/${id}`),
+  rodarAutomacao: (id) => post(`/automacoes/${id}/rodar`),
+  pendenciasAutomacoes: () => get("/automacoes/pendencias"),
+  sugestoesAutomacoes: () => get("/automacoes/sugestoes"),
+  interpretarAutomacao: (frase) => post("/automacoes/interpretar", { frase }),
+
   // Monitoramento
   resumoUso: (dias = 30) => get(`/monitoramento/resumo${qs({ dias })}`),
   usoDiario: (dias = 30) => get(`/monitoramento/uso-diario${qs({ dias })}`),

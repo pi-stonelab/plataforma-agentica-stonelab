@@ -11,6 +11,10 @@ pedido espera e é apagado ao confirmar, cancelar ou expirar. Registro e logs re
 A prévia só fica visível depois que a resposta chega ao agente (`concluir`): se o registro final da fase 1 falha,
 ela sai da fila e o agente pode pedir de novo sem duplicar.
 
+Prévia de automação (`origem` "automacao", ver `com_origem`) não vence: espera a pessoa, até ser decidida ou descartada
+(`descartar_da_execucao`). Só essas passam pelo depósito (`ligar_deposito`), que o back-end liga para elas sobreviverem a
+um reinício; as do chat vencem em 15 minutos e ficam só em memória.
+
 `status` no registro de chamadas: "iniciada" e "ok" ao montar a prévia (pela `Ferramenta.executar`),
 "iniciada" e "ok" (ou "erro") ao confirmar, "cancelada" e "expirada".
 [A FAZER (Enrico, QA, KAN-38): contar pedidos aguardando, confirmados, cancelados e expirados a partir
@@ -22,9 +26,11 @@ import secrets
 import string
 import threading
 import time
-from contextlib import suppress
+from contextlib import contextmanager, suppress
+from contextvars import ContextVar
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
@@ -54,14 +60,21 @@ VALIDADE = timedelta(minutes=15)
 LEMBRAR_DECISAO = timedelta(hours=1)
 FUSO_DA_INTERFACE = ZoneInfo("America/Sao_Paulo")  # `expira_em` sai no horário de Brasília (ISO com -03:00)
 LIMITE_POR_USUARIO = 5
+LIMITE_POR_USUARIO_AUTOMACAO = 50  # as prévias de automação esperam sem prazo, então têm limite próprio
 LIMITE_PEDIDOS = 1000
 TAMANHO_DO_ID = 10
 LETRAS_DO_ID = string.ascii_uppercase  # sem dígitos: a máscara de texto livre não confunde com CPF
-CAMPOS_DO_CONTEXTO = ("execucao_id", "passo", "agente_id")
+ORIGEM_AUTOMACAO = "automacao"
+CAMPOS_DO_CONTEXTO = ("execucao_id", "passo", "agente_id", "origem")
 MENSAGEM_NAO_ENCONTRADO = "Prévia não encontrada, expirada ou já usada."
 MENSAGEM_PREVIAS_DA_PESSOA = (
     f"Você já tem {LIMITE_POR_USUARIO} prévias abertas. Confirme ou descarte uma antes de pedir outra."
 )
+MENSAGEM_PREVIAS_DA_AUTOMACAO = (
+    f"Há {LIMITE_POR_USUARIO_AUTOMACAO} prévias de automação esperando a confirmação da pessoa. "
+    "Ela precisa decidir algumas antes de a automação montar outras."
+)
+MENSAGEM_PREVIA_NAO_GUARDADA = "Não foi possível guardar a prévia. Nada foi enviado; tente de novo mais tarde."
 MENSAGEM_JA_DECIDIDA = {
     APROVADA: "Esta prévia já foi confirmada.",
     CANCELADA: "Esta prévia já foi descartada.",
@@ -94,10 +107,11 @@ MENSAGEM_EFEITO_INCERTO = (
     "O servidor de destino não confirmou: a ação pode ter sido feita. Confira antes de pedir uma nova prévia."
 )
 
-# [A FAZER (Marcelo e Isabel, back-end, KAN-60): guardar os pedidos numa tabela (sem o conteúdo
-# depois de resolvidos) e criar as rotas de listar, confirmar e cancelar, chamando `pendentes`,
-# `confirmar` e `cancelar` com o usuário do login]
 PEDIDOS = {}
+# O depósito das prévias de automação (`ligar_deposito`): objeto com `salvar(dados)`, `apagar(confirmacao_id)` e
+# `carregar() -> list[dict]`. O back-end o liga ao subir; sem ele tudo fica em memória. Mesmo desenho de
+# `governanca.adicionar_destino`: esta pasta não importa nada do back-end.
+_DEPOSITO = {"ativo": None}
 
 # confirmacao_id -> (id_usuario, situação, quando). Só isso: nada do conteúdo nem da prévia.
 DECIDIDAS = {}
@@ -110,6 +124,25 @@ def agora():
     return datetime.now(UTC)
 
 
+class DepositoIndisponivel(Exception):
+    """O depósito não gravou nem apagou uma prévia de automação: nada age, e a prévia continua na fila."""
+
+
+# A origem da execução em curso. O motor não passa `origem` no contexto das ferramentas, então o back-end a põe aqui
+# (`com_origem`) em volta do turno de uma automação. É por thread: duas execuções ao mesmo tempo não se misturam.
+ORIGEM_DA_EXECUCAO: ContextVar[str | None] = ContextVar("origem_da_execucao", default=None)
+
+
+@contextmanager
+def com_origem(origem):
+    """Dentro do bloco, as prévias montadas valem para a `origem` dada (`ORIGEM_AUTOMACAO`)."""
+    marca = ORIGEM_DA_EXECUCAO.set(origem)
+    try:
+        yield
+    finally:
+        ORIGEM_DA_EXECUCAO.reset(marca)
+
+
 @dataclass
 class Pedido:
     confirmacao_id: str
@@ -118,11 +151,15 @@ class Pedido:
     contexto: dict
     conteudo: dict  # o que `efetivar` precisa (dado de lojista em claro); apagado ao resolver
     previa: dict  # o que a pessoa revisa, já mascarado
-    expira_em: datetime
+    expira_em: datetime | None  # None: prévia de automação, que não vence
     liberado: bool = False  # só vira True quando a resposta com o `confirmacao_id` chega ao agente
     aviso: str | None = None  # o que o cartão e o agente precisam dizer (demonstração, mensagem que sai)
     destinatario_externo: bool = False  # o destino foi digitado: só se confirma depois de a pessoa conferir o endereço
     endereco_a_digitar: str | None = None  # com dado sensível no texto, conferir é digitar este endereço (troca a caixa)
+
+    @property
+    def automatica(self):
+        return self.contexto.get("origem") == ORIGEM_AUTOMACAO
 
 
 class FerramentaComConfirmacao(Ferramenta):
@@ -202,6 +239,8 @@ class FerramentaComConfirmacao(Ferramenta):
 
 
 def _expira_em(pedido):
+    if pedido.expira_em is None:
+        return None
     return pedido.expira_em.astimezone(FUSO_DA_INTERFACE).isoformat(timespec="minutes")
 
 
@@ -236,13 +275,20 @@ def _aviso_da_previa(ferramenta, usuario, conteudo):
 
 def _guardar(ferramenta, usuario, contexto, conteudo, previa):
     contexto = contexto if isinstance(contexto, dict) else {}
+    contexto = {**contexto, "origem": contexto.get("origem") or ORIGEM_DA_EXECUCAO.get()}
+    automatica = contexto["origem"] == ORIGEM_AUTOMACAO
     vencidos = []
     try:
         with TRAVA_DOS_PEDIDOS:
             vencidos = _recolher_vencidos()
-            do_usuario = sum(p.id_usuario == usuario.id_usuario for p in PEDIDOS.values())
-            if do_usuario >= LIMITE_POR_USUARIO:  # pedido da pessoa, não queda: o agente repete a mensagem como veio
-                raise ErroFerramenta("parametro_invalido", MENSAGEM_PREVIAS_DA_PESSOA)
+            do_usuario = sum(
+                p.id_usuario == usuario.id_usuario and p.automatica == automatica for p in PEDIDOS.values()
+            )
+            limite = LIMITE_POR_USUARIO_AUTOMACAO if automatica else LIMITE_POR_USUARIO
+            if do_usuario >= limite:  # pedido da pessoa, não queda: o agente repete a mensagem como veio
+                raise ErroFerramenta(
+                    "parametro_invalido", MENSAGEM_PREVIAS_DA_AUTOMACAO if automatica else MENSAGEM_PREVIAS_DA_PESSOA
+                )
             if len(PEDIDOS) >= LIMITE_PEDIDOS:
                 raise ErroFerramenta("parametro_invalido", "Há prévias demais esperando confirmação na plataforma.")
             pedido = Pedido(
@@ -252,7 +298,7 @@ def _guardar(ferramenta, usuario, contexto, conteudo, previa):
                 contexto={campo: contexto.get(campo) for campo in CAMPOS_DO_CONTEXTO},
                 conteudo=conteudo,
                 previa=mascara.mascarar(previa, ferramenta.categorias_dados, ferramenta.campos_liberados),
-                expira_em=agora() + VALIDADE,
+                expira_em=None if automatica else agora() + VALIDADE,
                 aviso=_aviso_da_previa(ferramenta, usuario, conteudo),
                 destinatario_externo=conteudo.get("destinatario_externo") is True,
                 endereco_a_digitar=conteudo.get("endereco_a_digitar"),
@@ -260,6 +306,12 @@ def _guardar(ferramenta, usuario, contexto, conteudo, previa):
             PEDIDOS[pedido.confirmacao_id] = pedido
     finally:
         _registrar_expirados(vencidos)
+    try:
+        _depositar(pedido)
+    except Exception as erro:  # noqa: BLE001 (sem onde guardar, a prévia de automação não chega a existir)
+        logger.error("depósito de prévias falhou: operacao=salvar tipo=%s", type(erro).__name__)
+        _tirar_da_fila(pedido.confirmacao_id)
+        raise ErroFerramenta("integracao_indisponivel", MENSAGEM_PREVIA_NAO_GUARDADA) from None
     return pedido
 
 
@@ -273,7 +325,7 @@ def _recolher_vencidos():
 
     Devolve os pedidos tirados: o registro deles é gravado depois, fora da trava, por `_registrar_expirados`.
     """
-    vencidos = [p for p in PEDIDOS.values() if p.expira_em <= agora()]
+    vencidos = [p for p in PEDIDOS.values() if p.expira_em is not None and p.expira_em <= agora()]
     for pedido in vencidos:
         del PEDIDOS[pedido.confirmacao_id]
         pedido.conteudo.clear()
@@ -307,7 +359,20 @@ def _retirar(confirmacao_id, usuario):
         negado = resposta("erro", tipo_erro="nao_encontrado")
         with suppress(governanca.RegistroIndisponivel):
             _registrar(de_outra_pessoa, usuario, negado, "usuario", time.monotonic())
+    if retirado is not None:
+        _esquecer_antes_de_agir(retirado)
     return retirado
+
+
+def _esquecer_antes_de_agir(pedido):
+    """Apaga a prévia de automação do depósito antes de a ação rodar: se a ação sair e o depósito ainda a tiver, um
+    reinício a traria de volta e ela poderia ser confirmada duas vezes. Se não apagar, a prévia volta à fila."""
+    try:
+        _esquecer(pedido)
+    except Exception as erro:  # noqa: BLE001
+        logger.error("depósito de prévias falhou: operacao=apagar tipo=%s", type(erro).__name__)
+        _devolver(pedido)
+        raise DepositoIndisponivel from None
 
 
 def _tirar_da_fila(confirmacao_id):
@@ -316,6 +381,7 @@ def _tirar_da_fila(confirmacao_id):
         pedido = PEDIDOS.pop(confirmacao_id, None) if isinstance(confirmacao_id, str) else None
     if pedido is not None:
         pedido.conteudo.clear()
+        _sem_levantar(_esquecer, pedido)
 
 
 def _liberar(confirmacao_id):
@@ -328,6 +394,157 @@ def _liberar(confirmacao_id):
 def _devolver(pedido):
     with TRAVA_DOS_PEDIDOS:
         PEDIDOS[pedido.confirmacao_id] = pedido
+    _sem_levantar(_depositar, pedido)  # voltou à fila: a linha apagada em `_retirar` volta ao depósito, se der
+
+
+# ---------------------------------------------------------------- depósito das prévias de automação
+def _depositar(pedido):
+    deposito = _DEPOSITO["ativo"]
+    if pedido.automatica and deposito is not None:
+        deposito.salvar(_dados_do_pedido(pedido))
+
+
+def _esquecer(pedido):
+    deposito = _DEPOSITO["ativo"]
+    if pedido.automatica and deposito is not None:
+        deposito.apagar(pedido.confirmacao_id)
+
+
+def _sem_levantar(operacao, pedido):
+    """Onde a falha do depósito não pode mudar o resultado: só o tipo dela vai ao log, nunca o conteúdo."""
+    try:
+        operacao(pedido)
+    except Exception as erro:  # noqa: BLE001
+        logger.error("depósito de prévias falhou: operacao=%s tipo=%s", operacao.__name__, type(erro).__name__)
+
+
+def _para_json(valor):
+    """O valor só com tipos do JSON. Decimal, data, data e hora e tupla ganham uma marca para voltar iguais;
+    qualquer outro tipo é erro: a prévia que o depósito não sabe devolver não se guarda."""
+    if valor is None or isinstance(valor, (bool, int, float, str)):
+        return valor
+    if isinstance(valor, Decimal):
+        return {"$decimal": str(valor)}
+    if isinstance(valor, datetime):
+        return {"$datetime": valor.isoformat()}
+    if isinstance(valor, date):
+        return {"$date": valor.isoformat()}
+    if isinstance(valor, tuple):
+        return {"$tupla": [_para_json(item) for item in valor]}
+    if isinstance(valor, list):
+        return [_para_json(item) for item in valor]
+    if isinstance(valor, dict) and all(isinstance(chave, str) and not chave.startswith("$") for chave in valor):
+        return {chave: _para_json(item) for chave, item in valor.items()}
+    raise TypeError("tipo que o depósito não guarda")
+
+
+_DE_JSON = {
+    "$decimal": Decimal,
+    "$datetime": datetime.fromisoformat,
+    "$date": date.fromisoformat,
+    "$tupla": lambda itens: tuple(_de_json(item) for item in itens),
+}
+
+
+def _de_json(valor):
+    if isinstance(valor, list):
+        return [_de_json(item) for item in valor]
+    if isinstance(valor, dict):
+        if len(valor) == 1 and (marca := next(iter(valor))) in _DE_JSON:
+            return _DE_JSON[marca](valor[marca])
+        return {chave: _de_json(item) for chave, item in valor.items()}
+    return valor
+
+
+def _dados_do_pedido(pedido):
+    """O que o depósito guarda: a ferramenta pelo nome (o catálogo a refaz ao carregar) e o resto do pedido."""
+    return _para_json(
+        {
+            "confirmacao_id": pedido.confirmacao_id,
+            "ferramenta": pedido.ferramenta.nome,
+            "id_usuario": pedido.id_usuario,
+            "contexto": pedido.contexto,
+            "conteudo": pedido.conteudo,
+            "previa": pedido.previa,
+            "expira_em": pedido.expira_em,
+            "aviso": pedido.aviso,
+            "destinatario_externo": pedido.destinatario_externo,
+            "endereco_a_digitar": pedido.endereco_a_digitar,
+        }
+    )
+
+
+def _pedido_do_deposito(dados, ferramentas):
+    dados = _de_json(dados)
+    ferramenta = ferramentas.get(dados["ferramenta"])
+    if ferramenta is None:  # a ferramenta saiu do catálogo
+        return None
+    return Pedido(
+        confirmacao_id=dados["confirmacao_id"],
+        ferramenta=ferramenta,
+        id_usuario=dados["id_usuario"],
+        contexto=dados["contexto"],
+        conteudo=dados["conteudo"],
+        previa=dados["previa"],
+        expira_em=dados["expira_em"],
+        liberado=True,  # só se guarda a prévia que já chegou ao agente
+        aviso=dados["aviso"],
+        destinatario_externo=dados["destinatario_externo"],
+        endereco_a_digitar=dados["endereco_a_digitar"],
+    )
+
+
+def ligar_deposito(deposito):
+    """Liga o depósito das prévias de automação e devolve quantas voltaram à fila (as que ele guardava).
+
+    `None` desliga. O back-end liga ao subir, para a prévia que espera a pessoa sobreviver a um reinício."""
+    from ferramentas import catalogo  # aqui dentro: o catálogo importa este módulo
+
+    _DEPOSITO["ativo"] = deposito
+    if deposito is None:
+        return 0
+    ferramentas = catalogo.carregar()
+    guardadas = deposito.carregar()
+    voltaram = 0
+    with TRAVA_DOS_PEDIDOS:
+        for dados in guardadas:
+            try:
+                pedido = _pedido_do_deposito(dados, ferramentas)
+            except (KeyError, TypeError, ValueError):  # linha que este código não sabe ler: fica de fora
+                continue
+            if pedido is not None and pedido.confirmacao_id not in PEDIDOS:
+                PEDIDOS[pedido.confirmacao_id] = pedido
+                voltaram += 1
+    return voltaram
+
+
+def descartar_da_execucao(execucao_ids, id_usuario):
+    """Descarta as prévias que estas execuções deixaram esperando `id_usuario` (a automação foi apagada ou ele perdeu
+    o acesso). Devolve quantas eram.
+
+    O conteúdo é apagado, a decisão fica lembrada como `cancelada` e o registro leva "cancelada". Se o depósito não
+    apagar uma, ela e as que faltam voltam à fila e `DepositoIndisponivel` sobe: quem chamou tenta de novo."""
+    execucao_ids = set(execucao_ids)
+    with TRAVA_DOS_PEDIDOS:
+        alvos = [
+            p for p in PEDIDOS.values() if p.id_usuario == id_usuario and p.contexto.get("execucao_id") in execucao_ids
+        ]
+        for pedido in alvos:
+            del PEDIDOS[pedido.confirmacao_id]
+    dono = SimpleNamespace(id_usuario=id_usuario)
+    for posicao, pedido in enumerate(alvos):
+        try:
+            _esquecer(pedido)
+        except Exception as erro:  # noqa: BLE001
+            logger.error("depósito de prévias falhou: operacao=apagar tipo=%s", type(erro).__name__)
+            for restante in alvos[posicao:]:
+                _devolver(restante)
+            raise DepositoIndisponivel from None
+        pedido.conteudo.clear()
+        _lembrar_decisao(pedido, CANCELADA)
+        with suppress(governanca.RegistroIndisponivel):  # descartar não age: vale mesmo sem rastro
+            _registrar(pedido, dono, resposta("cancelada"), None, time.monotonic())
+    return len(alvos)
 
 
 def _para_interface(pedido, situacao=PENDENTE):
@@ -498,7 +715,10 @@ def confirmar(confirmacao_id, usuario, destinatario_conferido=False, endereco_di
     inicio = time.monotonic()
     if recusa := conferencia_que_falta(confirmacao_id, usuario, destinatario_conferido, endereco_digitado):
         return resposta("erro", None, recusa, "parametro_invalido")
-    pedido = _retirar(confirmacao_id, usuario)
+    try:
+        pedido = _retirar(confirmacao_id, usuario)
+    except DepositoIndisponivel:
+        return resposta("erro", None, MENSAGEM_REGISTRO, "integracao_indisponivel")
     if pedido is None:
         return _sem_pedido(confirmacao_id, usuario)
     ferramenta = pedido.ferramenta
@@ -553,7 +773,10 @@ def confirmar(confirmacao_id, usuario, destinatario_conferido=False, endereco_di
 
 def cancelar(confirmacao_id, usuario):
     """Descarta a prévia sem agir. Só quem pediu descarta."""
-    pedido = _retirar(confirmacao_id, usuario)
+    try:
+        pedido = _retirar(confirmacao_id, usuario)
+    except DepositoIndisponivel:
+        return resposta("erro", None, MENSAGEM_REGISTRO, "integracao_indisponivel")
     if pedido is None:
         return _sem_pedido(confirmacao_id, usuario)
     pedido.conteudo.clear()

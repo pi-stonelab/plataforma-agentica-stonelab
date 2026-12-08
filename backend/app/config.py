@@ -41,6 +41,11 @@ class Configuracao(BaseSettings):
     # Para onde o retorno do OAuth leva a pessoa (o front). Vazio: a mesma origem, "/".
     front_url: str = "/"
 
+    # Automações: o agendador olha de tempos em tempos as que venceram. Desligado, as rotas funcionam e "rodar agora"
+    # também, mas nada roda sozinho (os testes usam assim).
+    automacoes_ligadas: bool = True
+    automacoes_intervalo_segundos: float = Field(default=30.0, gt=0)
+
     # Cloudflare Access: SecretStr esconde o valor em prints e logs.
     cf_access_client_id: SecretStr | None = None
     cf_access_client_secret: SecretStr | None = None

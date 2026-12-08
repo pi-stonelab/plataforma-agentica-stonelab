@@ -12,11 +12,12 @@ from agentes.agente_atendimento import agente as agente_atendimento
 from agentes.agente_atendimento.agente import Turno, rodar_turno
 from agentes.agente_geral import agente as agente_geral
 from ferramentas import catalogo, governanca
+from ferramentas.automacoes_da_plataforma import FERRAMENTA_CRIAR_AUTOMACAO
 from seguranca import permissoes as seg
 from seguranca.envelope import exige_permissao
 
 from app.llm_client import RespostaLLM
-from app.registro import custo_simulado
+from app.registro import custo_simulado, gravar_uso
 
 
 @dataclass
@@ -46,17 +47,49 @@ class Uso:
         }
 
 
+class UsoDoTurno:
+    """O uso do modelo de um turno: soma as chamadas em `uso` e grava cada uma em `uso_modelo` assim que chega.
+
+    Chamada que não foi gravada fica em `sem_registro`, e quem roda o turno decide o que fazer com ela
+    (o chat responde 503, a automação marca a execução como falha)."""
+
+    def __init__(self, usuario_id: str, conversa_id: str, execucao_id: str):
+        self.uso = Uso()
+        self.sem_registro: list[RespostaLLM] = []
+        self._usuario_id = usuario_id
+        self._conversa_id = conversa_id
+        self._execucao_id = execucao_id
+
+    def registrar(self, resposta: RespostaLLM) -> None:
+        self.uso.somar(resposta)
+        try:
+            gravar_uso(
+                resposta,
+                usuario_id=self._usuario_id,
+                conversa_id=self._conversa_id,
+                execucao_id=self._execucao_id,
+            )
+        except Exception:
+            self.sem_registro.append(resposta)
+            raise
+
+
+# Ferramentas da própria plataforma que todo agente tem no chat, além das que o dono escolheu. Não vão para o banco.
+FERRAMENTAS_DA_PLATAFORMA_NO_CHAT = (FERRAMENTA_CRIAR_AUTOMACAO,)
+
+
 def configuracao_do_agente(agente: seg.Agente, ferramentas_salvas: Sequence[str]) -> tuple[tuple[str, ...], str]:
     """Ferramentas e prompt de sistema de um agente.
 
     O agente geral (dono "plataforma") usa o catálogo inteiro e o prompt do geral; os outros, a lista
-    salva no banco e o prompt do agente de atendimento. Lista de ferramentas não é permissão: o
-    catálogo ainda confere cargo, área e lojista a cada chamada.
+    salva no banco (mais `FERRAMENTAS_DA_PLATAFORMA_NO_CHAT`) e o prompt do agente de atendimento. Lista de
+    ferramentas não é permissão: o catálogo ainda confere cargo, área e lojista a cada chamada.
     """
     if agente.dono_id == seg.DONO_PLATAFORMA:
         return tuple(catalogo.nomes()), agente_geral.SISTEMA
     # O catálogo só aceita nomes que existem; um nome antigo no banco vira "ferramenta não encontrada".
-    return tuple(ferramentas_salvas), agente_atendimento.SISTEMA
+    nomes = dict.fromkeys((*ferramentas_salvas, *FERRAMENTAS_DA_PLATAFORMA_NO_CHAT))
+    return tuple(nomes), agente_atendimento.SISTEMA
 
 
 @exige_permissao(seg.Acao.EXECUTAR)

@@ -2,12 +2,16 @@
 // No produto real quem decide é o back-end (seguranca/permissoes.py e ferramentas/governanca.py).
 
 import { CATALOGO } from "./ferramentas.js";
-import { ATIVAS_SO_NO_MOCK } from "./dados.js";
+import { ATIVAS_SO_NO_MOCK, DONO_DA_PLATAFORMA } from "./dados.js";
 
 export const ACOES = ["VER", "EXECUTAR", "EDITAR", "CONVIDAR", "DEPRECAR"];
 
 // ---------- Camada 1: acesso ao agente (seguranca/permissoes.py) ----------
 function podeNoAgenteAtivo(usuario, acao, agente) {
+  // Agente geral: público para quem usa ferramentas; ninguém o edita.
+  if (agente.dono === DONO_DA_PLATAFORMA && usuario.perfil !== "AdminGlobal") {
+    return usuario.perfil !== "GestorDeAcessos" && (acao === "VER" || acao === "EXECUTAR");
+  }
   switch (usuario.perfil) {
     case "AdminGlobal":
       return true;
@@ -56,7 +60,20 @@ export function usuarioCamada2(usuario) {
 
 // ---------- Camada 2: acesso à ferramenta (ferramentas/governanca.py) ----------
 const NIVEIS = ["N1", "N2"];
-const POR_NOME = Object.fromEntries(CATALOGO.map((f) => [f.nome, f]));
+
+// Ferramenta da plataforma que o mock conhece, mas o catálogo gerado (ferramentas.js) ainda não traz.
+const FICHAS_SO_NO_MOCK = [{
+  nome: "criar_automacao",
+  area: "plataforma",
+  descricao: "Cria uma automação a partir do que a pessoa pediu no chat. Nada é criado antes de ela confirmar.",
+  acesso: "escrita",
+  nivel_minimo: "N1",
+  areas_permitidas: ["todas"],
+  sensibilidade: "interna",
+  status: "ativa",
+  integracoes: [],
+}];
+const POR_NOME = Object.fromEntries([...CATALOGO, ...FICHAS_SO_NO_MOCK].map((f) => [f.nome, f]));
 
 export function ficha(nome) {
   const f = POR_NOME[nome];
