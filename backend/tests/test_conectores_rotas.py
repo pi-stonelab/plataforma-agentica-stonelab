@@ -564,3 +564,85 @@ def test_ligar_desconectar_e_preferencia_ficam_na_auditoria_sem_dados_da_conta(a
     ):
         assert esperado in eventos
     assert "conta.example" not in json.dumps(eventos)
+
+
+# --- Revisão do PR #36: falha fechada e retorno do OAuth --------------------------------------------------------
+
+
+def _auditoria_fora_do_ar(monkeypatch):
+    from app.rotas import conectores as rotas
+
+    def falhar(_evento):
+        raise RuntimeError("auditoria fora do ar")
+
+    monkeypatch.setattr(rotas, "gravar_evento", falhar)
+
+
+def test_retorno_com_recusa_do_servico_depois_da_troca_volta_com_erro_e_nao_500(api, google_no_ar, monkeypatch):
+    from ferramentas.integracoes import contas
+    from ferramentas.integracoes.cliente_http import PedidoRecusado
+
+    def recusar(*_argumentos, **_nomeados):  # como o `descobrir_site` do Jira com 400 no accessible-resources
+        raise PedidoRecusado(400, {})
+
+    monkeypatch.setattr(contas, "concluir_retorno", recusar)
+    resposta = api.get("/conectores/retorno/google_workspace", params={"code": "c", "state": "s"})
+    assert voltar(resposta) == {"erro": "erro_do_provedor"}
+
+
+def test_retorno_de_pedido_de_outro_cartao_nao_guarda_o_token(api, google_no_ar):
+    url = api.get("/conectores/gmail/autorizar", headers=cabecalho_de(api, ANA)).json()["url"]
+    codigo, estado = google_no_ar.consentir(ANA, url)
+    with SessaoLocal() as sessao:  # o cartão do pedido não é deste serviço (renomeado, ou de outro provedor)
+        sessao.query(models.PedidoOAuth).update({"conta": "slack"})
+        sessao.commit()
+    resposta = api.get("/conectores/retorno/google_workspace", params={"code": codigo, "state": estado})
+    assert voltar(resposta) == {"erro": "pedido_invalido"}
+    assert credenciais.provedor().ler(ANA, "google_workspace") is None
+
+
+def test_retorno_sem_auditoria_nao_guarda_o_token(api, google_no_ar, monkeypatch):
+    url = api.get("/conectores/gmail/autorizar", headers=cabecalho_de(api, ANA)).json()["url"]
+    codigo, estado = google_no_ar.consentir(ANA, url)
+    _auditoria_fora_do_ar(monkeypatch)
+    with pytest.raises(RuntimeError):
+        api.get("/conectores/retorno/google_workspace", params={"code": codigo, "state": estado})
+    assert credenciais.provedor().ler(ANA, "google_workspace") is None
+
+
+def test_preferencia_sem_auditoria_nao_muda(api, google_no_ar, monkeypatch):
+    conectar_pelo_retorno(api, ANA, "gmail", "google_workspace", google_no_ar)
+    cabecalho = cabecalho_de(api, ANA)
+    _auditoria_fora_do_ar(monkeypatch)
+    with pytest.raises(RuntimeError):
+        api.put("/conectores/preferencias", json={"envio_de_email": "gmail"}, headers=cabecalho)
+    from ferramentas.integracoes import envio_de_email
+
+    assert envio_de_email.rota_da_pessoa(ANA) == "plataforma"
+
+
+def test_desconectar_sem_auditoria_mantem_a_conta(api, google_no_ar, monkeypatch):
+    conectar_pelo_retorno(api, ANA, "gmail", "google_workspace", google_no_ar)
+    cabecalho = cabecalho_de(api, ANA)
+    _auditoria_fora_do_ar(monkeypatch)
+    with pytest.raises(RuntimeError):
+        api.delete("/conectores/gmail", headers=cabecalho)
+    assert credenciais.provedor().ler(ANA, "google_workspace") is not None
+
+
+def test_telegram_conferir_sem_auditoria_nao_vincula(api, telegram_no_ar, monkeypatch):
+    cabecalho = cabecalho_de(api, ANA)
+    link = api.post("/conectores/telegram/vincular", headers=cabecalho).json()["link"]
+    telegram_no_ar.pessoa_escreve("/start " + link.rsplit("=", 1)[1])
+    _auditoria_fora_do_ar(monkeypatch)
+    with pytest.raises(RuntimeError):
+        api.post("/conectores/telegram/conferir", headers=cabecalho)
+    assert credenciais.provedor().ler(ANA, "telegram") is None
+
+
+def test_telegram_conferir_de_uma_pessoa_vincula_e_audita_o_chat_da_outra(api, telegram_no_ar):
+    link = api.post("/conectores/telegram/vincular", headers=cabecalho_de(api, SUPERVISOR)).json()["link"]
+    telegram_no_ar.pessoa_escreve("/start " + link.rsplit("=", 1)[1], chat_id=555000222)
+    assert api.post("/conectores/telegram/conferir", headers=cabecalho_de(api, ANA)).json()["vinculado"] is False
+    assert cartoes(api, SUPERVISOR)["telegram"]["estado"] == "conectado"
+    assert any(acao == "conectores.conectar" and alvo == "telegram" for _, acao, alvo, _ in eventos_de_auditoria())

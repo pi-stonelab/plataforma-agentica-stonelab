@@ -23,7 +23,9 @@ TAMANHO_CORPO = 2000
 TAMANHO_DO_ENDERECO = 254
 LIVRE = "texto_livre"
 PADRAO_FUNCIONARIO = re.compile(r"F[0-9]{4}")
-CODIGO_CITADO = re.compile(r"(?<![A-Za-z0-9])" + lojista.PADRAO_CODIGO.pattern + r"(?![0-9])")
+# Maiúscula ou minúscula, com ou sem separador (`M00007`, `m00007`, `M 00007`, `M-00007`): o modelo escreve de
+# vários jeitos, e a checagem de carteira não pode depender disso. `_codigos_citados` devolve no formato `M00007`.
+CODIGO_CITADO = re.compile(r"(?<![A-Za-z0-9])[Mm][\s.\-_]?([0-9]{5})(?![0-9])")
 LOJISTA = "lojista"
 FUNCIONARIO = "funcionario"
 ENDERECO = "endereco_digitado"
@@ -108,8 +110,7 @@ class EnviarEmail(FerramentaComConfirmacao):
         if not email_smtp.corpo_valido(corpo):
             raise ErroFerramenta("parametro_invalido", email_smtp.MENSAGEM_CORPO_INVALIDO)
         destino = _destino(tipo, argumentos, usuario)
-        if tipo != LOJISTA:
-            _exigir_codigos_na_carteira(usuario, assunto, corpo)
+        _exigir_codigos_na_carteira(usuario, assunto, corpo)
         conteudo = {**destino, "rota": rota, "assunto": assunto, "corpo": corpo}
         if email_smtp.endereco_de_exemplo(destino["email"]):
             conteudo["endereco_de_exemplo"] = True
@@ -151,8 +152,7 @@ class EnviarEmail(FerramentaComConfirmacao):
         # A carteira pode ter mudado desde a prévia: confere de novo antes de enviar.
         if conteudo["tipo"] == LOJISTA:
             lojista.exigir_acesso(usuario, conteudo["codigo"])
-        else:
-            _exigir_codigos_na_carteira(usuario, conteudo["assunto"], conteudo["corpo"])
+        _exigir_codigos_na_carteira(usuario, conteudo["assunto"], conteudo["corpo"])
         funcionario = dados_sinteticos.contato_do_funcionario(usuario.id_usuario)  # o destinatário responde a ele
         with limite_de_envios.reservar(usuario.id_usuario):
             id_mensagem = envio_de_email.enviar(
@@ -221,7 +221,7 @@ def _dados_no_texto(assunto, corpo):
     texto = f"{assunto}\n{corpo}"
     return {
         "mascarados": contar_mascarados(texto),
-        "lojistas": sorted(set(CODIGO_CITADO.findall(texto))),
+        "lojistas": _codigos_citados(texto),
         "valores": VALOR_EM_REAIS.search(texto) is not None,
     }
 
@@ -262,9 +262,14 @@ def _resumo_do_destino(conteudo):
     return {"codigo": conteudo["codigo"], "papel": conteudo["papel"]}
 
 
+def _codigos_citados(*textos):
+    """Os códigos de lojista citados nos textos, já no formato `M00007`, sem repetir."""
+    return sorted({f"M{numeros}" for texto in textos for numeros in CODIGO_CITADO.findall(texto)})
+
+
 def _exigir_codigos_na_carteira(usuario, *textos):
-    """Quem não é contato do lojista não pode receber dado de lojista de fora da carteira de quem pediu."""
-    for codigo in sorted({achado for texto in textos for achado in CODIGO_CITADO.findall(texto)}):
+    """Ninguém recebe, por e-mail, dado de lojista de fora da carteira de quem pediu (nem o contato de outro lojista)."""
+    for codigo in _codigos_citados(*textos):
         try:
             lojista.exigir_acesso(usuario, codigo)
         except ErroFerramenta as erro:

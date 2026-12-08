@@ -231,6 +231,28 @@ def test_texto_para_colega_ou_externo_nao_cita_lojista_de_fora_da_carteira(ana, 
     assert preparar(ana, **destino, corpo=f"O lojista {CARTEIRA_DA_ANA} está com problema.")["status"] == "ok"
 
 
+@pytest.mark.parametrize("citado", ["m00005", "M 00005", "M-00005", "M.00005", "m_00005"])
+@pytest.mark.parametrize("destino", [{"id_funcionario": "F0006"}, {"endereco": EXTERNO}])
+def test_codigo_de_fora_da_carteira_escrito_de_outro_jeito_tambem_e_recusado(ana, destino, citado):
+    recusa = preparar(ana, **destino, corpo=f"O lojista {citado} está com problema.")
+    assert recusa["tipo_erro"] == "permissao_negada" and confirmacoes.pendentes(ana) == []
+
+
+def test_email_ao_contato_do_lojista_nao_cita_outro_lojista_de_fora_da_carteira(ana):
+    recusa = preparar(ana, id_cliente=CARTEIRA_DA_ANA, corpo=f"Comparando com o {FORA_DA_CARTEIRA}, sua taxa é menor.")
+    assert recusa["tipo_erro"] == "permissao_negada" and FORA_DA_CARTEIRA not in recusa["mensagem"]
+    assert confirmacoes.pendentes(ana) == []
+    assert preparar(ana, id_cliente=CARTEIRA_DA_ANA, corpo=f"Sobre o {CARTEIRA_DA_ANA}: tudo certo.")["status"] == "ok"
+
+
+def test_tentativa_de_smtp_conta_antes_de_consultar_o_dns_do_servidor(api, monkeypatch):
+    consultas = []
+    monkeypatch.setattr(email_smtp, "_resolver", lambda *a, **k: consultas.append(1) or [(2, 1, 6, "", ("10.0.0.5", 587))])
+    corpo = {"host": "smtp.interno.example", "porta": 587, "seguranca": "starttls", "usuario": "ana@minha-empresa.example", "senha": "s"}
+    respostas = [api.post("/conectores/smtp", json=corpo, headers=cabecalho_de(api, ANA)).status_code for _ in range(8)]
+    assert respostas[-1] == 429 and len(consultas) < 8  # no teto, o nome digitado nem chega ao DNS
+
+
 def test_carteira_que_muda_depois_da_previa_barra_o_envio_a_endereco_digitado(ana, monkeypatch):
     confirmacao_id = preparar(ana, endereco=EXTERNO, corpo=f"Sobre o {CARTEIRA_DA_ANA}.")["dados"]["confirmacao_id"]
 

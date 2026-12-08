@@ -277,12 +277,15 @@ class FluxoOAuth:
         """Troca o `codigo` por tokens e guarda a credencial de `id_usuario`. `AutorizacaoRecusada` se não valer."""
         return self._concluir(self._pedidos.retirar(estado, self.nome, id_usuario), codigo)[1]
 
-    def concluir_do_estado(self, estado, codigo):
+    def concluir_do_estado(self, estado, codigo, preparar=None):
         """Como `concluir`, no retorno sem login: a pessoa vem do `state` (de uso único e deste serviço).
-        Devolve `(pedido, credencial)`."""
-        return self._concluir(self._pedidos.retirar(estado, self.nome), codigo)
+        Devolve `(pedido, credencial)`.
 
-    def _concluir(self, pedido, codigo):
+        `preparar(pedido, credencial)`, se dado, roda antes de guardar e devolve a credencial que será guardada. Se
+        levantar, nada é guardado (é onde quem chama confere o pedido e grava a auditoria antes da ação)."""
+        return self._concluir(self._pedidos.retirar(estado, self.nome), codigo, preparar)
+
+    def _concluir(self, pedido, codigo, preparar=None):
         if pedido is None or not isinstance(codigo, str) or not 1 <= len(codigo) <= 2048:
             raise AutorizacaoRecusada(MENSAGEM_ESTADO_INVALIDO, "pedido_invalido")
         formulario = {
@@ -300,6 +303,8 @@ class FluxoOAuth:
         credencial = self._credencial(dados, anterior=anterior, solicitados=pedido.escopos, somar=True)
         if self.configuracao.completar is not None:
             credencial = self.configuracao.completar(credencial, self._chamar)
+        if preparar is not None:
+            credencial = preparar(pedido, credencial)
         self.provedor.guardar(pedido.id_usuario, self.nome, credencial)
         return pedido, credencial
 

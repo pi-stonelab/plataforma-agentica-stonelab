@@ -197,12 +197,13 @@ def configuracao_dos_dados(dados, ambiente=os.environ, conferir_rede=True):
     )
 
 
-def salvar(id_usuario, dados, ambiente=os.environ):
+def salvar(id_usuario, dados, ambiente=os.environ, antes_de_guardar=None):
     """Valida, testa o login (sem enviar nada) e só então guarda o SMTP da pessoa. Devolve a conta exibível.
 
-    Falha em qualquer etapa: `RecusaDoSmtp`, e nada é guardado."""
-    configuracao = configuracao_dos_dados(dados, ambiente)
+    Falha em qualquer etapa: `RecusaDoSmtp`, e nada é guardado. `antes_de_guardar()` roda logo antes de guardar (a
+    auditoria): se levantar, nada é guardado. A tentativa conta antes da consulta ao DNS do servidor digitado."""
     TENTATIVAS.registrar(id_usuario)
+    configuracao = configuracao_dos_dados(dados, ambiente)
     try:
         email_smtp.verificar_conexao(configuracao)
     except email_smtp.EnvioIndisponivel as erro:
@@ -211,6 +212,8 @@ def salvar(id_usuario, dados, ambiente=os.environ):
         raise RecusaDoSmtp(502, "Não consegui conectar ao servidor. Confira o endereço, a porta e a segurança.") from None
     except ConnectionError:  # o QA derrubou o envio de e-mail (`mock.falhas`)
         raise RecusaDoSmtp(502, "O envio de e-mail está fora do ar. Tente de novo em instantes.") from None
+    if antes_de_guardar is not None:
+        antes_de_guardar()
     credenciais.provedor().guardar(
         id_usuario,
         NOME,
