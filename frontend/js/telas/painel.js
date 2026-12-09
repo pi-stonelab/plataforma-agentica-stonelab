@@ -5,12 +5,14 @@ import { h, formatar, ROTULOS } from "../util.js";
 import { icone } from "../icones.js";
 import { carregando, caixaErro, vazio, listaPendencias } from "./componentes.js";
 import { usaAutomacoes } from "./automacoes.js";
+import { perguntaRapida } from "./perguntaInicio.js";
 
 const PENDENCIAS_NO_PAINEL = 3;
 const CONVERSAS_RECENTES = 5;
 
 const agenteUsavel = (a) => a.ativo && a.acoes.includes("EXECUTAR");
 const daPlataforma = (a) => a.dono?.id === "plataforma"; // o agente geral: sem área e sem dono pessoa
+const agentesParaPerguntar = (lista) => lista.filter(agenteUsavel).sort((a, b) => Number(daPlataforma(b)) - Number(daPlataforma(a)));
 
 export function telaPainel({ usuario, ir }) {
   const ehGestor = usuario.perfil === "GestorDeAcessos";
@@ -35,7 +37,7 @@ export function telaPainel({ usuario, ir }) {
       ehGestor ? null : h("a", { class: "botao", href: "#/criar" }, icone("mais"), "Criar agente"),
     ),
     ehGestor ? painelGestor() : [
-      pergunta.form,
+      pergunta.elemento,
       lugarDasPendencias,
       lugarDoResumo,
       h("section", { class: "secao-inicio", "aria-labelledby": "titulo-seus-agentes" },
@@ -108,7 +110,7 @@ export function telaPainel({ usuario, ir }) {
       agentes = listaA;
       desenharAgentes();
       desenharPendencias(pendencias);
-      pergunta.liberar(listaA);
+      pergunta.liberar(agentesParaPerguntar(listaA));
       lugarDoResumo.replaceChildren(...frasesDoResumo(listaA, listaC, alertas, usuario.uso_mes));
 
       recentes.replaceChildren(
@@ -124,33 +126,6 @@ export function telaPainel({ usuario, ir }) {
 
   carregar();
   return { elemento };
-}
-
-/**
- * Caixa de pergunta direto do Início: abre a conversa com o agente escolhido e já envia o texto.
- * Fica escondida até chegar a lista de agentes e se a pessoa não puder conversar com nenhum.
- */
-function perguntaRapida(ir) {
-  const campo = h("input", {
-    class: "pergunta-campo", type: "text", maxlength: 2000, autocomplete: "off",
-    placeholder: "Escreva sua pergunta…", "aria-label": "Sua pergunta",
-  });
-  const escolha = h("select", { class: "pergunta-agente", "aria-label": "Agente que vai responder" });
-  const form = h("form", {
-    class: "pergunta-rapida", hidden: true,
-    onsubmit: (evento) => {
-      evento.preventDefault();
-      const texto = campo.value.trim();
-      if (texto && escolha.value) ir(`chat/novo/${escolha.value}?texto=${encodeURIComponent(texto)}&enviar=1`);
-    },
-  }, campo, escolha, h("button", { class: "botao primario", type: "submit" }, "Perguntar"));
-
-  function liberar(agentes) {
-    const usaveis = agentes.filter(agenteUsavel).sort((a, b) => Number(daPlataforma(b)) - Number(daPlataforma(a)));
-    escolha.replaceChildren(...usaveis.map((a) => h("option", { value: a.id }, a.nome)));
-    form.hidden = !usaveis.length;
-  }
-  return { form, liberar };
 }
 
 /** Quatro frases curtas no lugar dos quatro cartões de números: agentes, conversas, gasto do mês e alertas. */

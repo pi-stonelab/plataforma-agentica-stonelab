@@ -63,7 +63,7 @@ frontend/
     util.js                # h() para montar HTML com segurança, formatação
     tema.js                # tema Automático, Claro ou Escuro (a escolha fica no navegador)
     icones.js
-    telas/                 # login, painel, chat, criacao, monitoramento, conectores, dialogo, dialogoConectar, dialogoSmtp, tutoriaisSmtp, componentes,
+    telas/                 # login, painel, perguntaInicio, chat, criacao, monitoramento, conectores, dialogo, dialogoConectar, dialogoSmtp, tutoriaisSmtp, componentes,
                            # automacoes (escolhe a visão), automacoesLista, automacaoFormulario, automacaoDetalhe, automacaoPecas (peças e textos comuns)
     mock/                  # back-end simulado (só para o modo mock)
       servidor.js          # rotas do contrato
