@@ -4,6 +4,7 @@
 // Conversas de automação (origem "automacao") ganham uma faixa no topo e, enquanto uma prévia espera decisão,
 // a caixa de texto fica bloqueada: a automação só continua depois que a pessoa responde ao cartão.
 // #/chat/novo/<agenteId>?texto=... abre a conversa com o texto já na caixa (a pessoa completa e envia).
+// Com &enviar=1 (pergunta rápida do Início) o texto já segue como primeira mensagem.
 import { api, ErroApi } from "../api.js";
 import { CONFIG } from "../config.js";
 import { sessao } from "../sessao.js";
@@ -42,13 +43,14 @@ function grupoDoDia(iso) {
 export function telaChat({ parametros, consulta, ir, atualizarUsuario, atualizarSelo }) {
   const [primeiro, segundo] = parametros;
   const texto = consulta?.get("texto") ?? "";
+  const enviarAoAbrir = consulta?.get("enviar") === "1";
 
   // #/chat/novo/<agenteId>: cria a conversa e troca a URL (o texto inicial segue junto)
   if (primeiro === "novo" && segundo) {
     const elemento = h("div", { class: "conteudo" }, carregando("Abrindo conversa…"));
     api.abrirConversa(segundo)
       .then((c) => {
-        const rota = `chat/${c.id}${texto ? `?texto=${encodeURIComponent(texto)}` : ""}`;
+        const rota = `chat/${c.id}${texto ? `?texto=${encodeURIComponent(texto)}${enviarAoAbrir ? "&enviar=1" : ""}` : ""}`;
         history.replaceState(null, "", `#/${rota}`);
         ir(rota);
       })
@@ -114,7 +116,7 @@ export function telaChat({ parametros, consulta, ir, atualizarUsuario, atualizar
   area.append(carregando("Carregando conversa…"));
   let ativo = true;
   api.conversa(conversaId)
-    .then((conversa) => ativo && montarConversa(area, conversa, () => Promise.allSettled([atualizarUsuario(), carregarLista(), atualizarSelo()]), texto))
+    .then((conversa) => ativo && montarConversa(area, conversa, () => Promise.allSettled([atualizarUsuario(), carregarLista(), atualizarSelo()]), texto, enviarAoAbrir))
     .catch((erro) => area.replaceChildren(h("div", { class: "conteudo" }, caixaErro(erro), h("a", { class: "botao", href: "#/chat" }, "Voltar"))));
 
   return { elemento, limpar: () => { ativo = false; } };
@@ -135,7 +137,7 @@ function seletorNovaConversa(ir) {
   return select;
 }
 
-function montarConversa(area, conversa, atualizarUsuario, textoInicial = "") {
+function montarConversa(area, conversa, atualizarUsuario, textoInicial = "", enviarAoAbrir = false) {
   const agente = conversa.agente;
   const automatica = conversa.origem === "automacao";
   const confirmacoes = conversa.mensagens.map((m) => m.confirmacao).filter(Boolean);
@@ -275,6 +277,7 @@ function montarConversa(area, conversa, atualizarUsuario, textoInicial = "") {
   if (textoInicial && !conversa.mensagens.length) {
     campo.value = textoInicial;
     campo.dispatchEvent(new Event("input"));
+    if (enviarAoAbrir && !campo.disabled) queueMicrotask(() => enviar(textoInicial));
   }
 
   atualizarComposicao();
