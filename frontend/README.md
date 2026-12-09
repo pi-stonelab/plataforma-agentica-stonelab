@@ -61,6 +61,7 @@ frontend/
     config.js              # mock / URL da API / SSE
     sessao.js              # token (sessionStorage) e perfil
     util.js                # h() para montar HTML com segurança, formatação
+    tema.js                # tema Automático, Claro ou Escuro (a escolha fica no navegador)
     icones.js
     telas/                 # login, painel, chat, criacao, monitoramento, conectores, dialogo, dialogoConectar, dialogoSmtp, tutoriaisSmtp, componentes,
                            # automacoes (escolhe a visão), automacoesLista, automacaoFormulario, automacaoDetalhe, automacaoPecas (peças e textos comuns)
@@ -81,6 +82,7 @@ Mudou alguma ficha em `ferramentas/`? Rode `python frontend/scripts/gerar_catalo
 
 ## Visual e acessibilidade
 - Neutro, com um acento verde (`--marca-escura`). O verde vivo da marca (`--marca`) aparece só no logo, nunca em texto. Tudo vem de tokens no `:root`; o modo escuro só os redefine.
+- Tema: **Automático** (segue o sistema), **Claro** ou **Escuro**, na linha "Tema" do rodapé da barra lateral e no "Mais" do celular. A escolha fica no `localStorage` (`stonelab.tema`) e o `index.html` a aplica antes da primeira pintura. As variáveis do escuro existem em dois blocos iguais no `estilo.css` (`prefers-color-scheme` e `[data-tema="escuro"]`): mudou um, mude o outro.
 - O passo a passo do agente fala em português simples ("Usou a ferramenta X", "Preparou uma ação para você confirmar"). O rastro técnico (LER/USAR, nome e status de cada passo) fica atrás do botão **Detalhes técnicos**, e a escolha é lembrada no navegador.
 - A confirmação de ação aparece como o cartão **Revise antes de enviar**: campos conferíveis, motivo de o botão estar desligado e recibo depois de decidir. O contrato com o back-end não mudou.
 - Texto com contraste de pelo menos 4,5:1 nos dois temas e contorno de campo com 3:1. Em telas de toque, botões, campos e filtros têm no mínimo 44 px. O foco do teclado é sempre visível e os movimentos respeitam `prefers-reduced-motion`.

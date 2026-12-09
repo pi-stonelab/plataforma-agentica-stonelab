@@ -1,4 +1,5 @@
 // Peças reaproveitadas entre telas.
+import { temaEscolhido, guardarTema } from "../tema.js";
 import { h, formatar } from "../util.js";
 import { icone } from "../icones.js";
 import { cartaoConfirmacao } from "./cartaoConfirmacao.js";
@@ -42,6 +43,31 @@ export function avisoDeLimite(uso, { verUso = true } = {}) {
     icone("alerta"),
     h("span", {}, `Você chegou a 100% do limite do mês (${formatar.moeda(uso.gasto)} de ${formatar.moeda(uso.limite)}). Novas mensagens precisam da aprovação do seu gestor.`),
     verUso ? h("a", { href: "#/monitoramento" }, "Ver uso") : null,
+  );
+}
+
+// ---------- Tema (claro, escuro ou o do sistema) ----------
+const OPCOES_DE_TEMA = [
+  { valor: "auto", rotulo: "Automático (segue o sistema)", icone: "computador" },
+  { valor: "claro", rotulo: "Claro", icone: "sol" },
+  { valor: "escuro", rotulo: "Escuro", icone: "lua" },
+];
+
+/** "Tema" e três botões. Há uma linha na barra lateral e outra no "Mais" do celular; as duas ficam em sincronia. */
+export function linhaDeTema() {
+  const escolhido = temaEscolhido();
+  const escolher = (valor) => {
+    guardarTema(valor);
+    document.querySelectorAll(".seletor-tema button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.opcao === valor)));
+  };
+  return h("div", { class: "linha-tema" },
+    h("span", {}, "Tema"),
+    h("div", { class: "seletor-tema", role: "group", "aria-label": "Tema da interface" },
+      OPCOES_DE_TEMA.map((o) => h("button", {
+        type: "button", dataset: { opcao: o.valor }, title: o.rotulo, "aria-label": o.rotulo,
+        "aria-pressed": String(o.valor === escolhido), onclick: () => escolher(o.valor),
+      }, icone(o.icone))),
+    ),
   );
 }
 

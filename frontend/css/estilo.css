@@ -59,6 +59,7 @@
   color-scheme: light;
 }
 
+/* Escuro do sistema. As variáveis são as mesmas de [data-tema="escuro"], logo abaixo: mudou uma, mude a outra. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-tema="claro"]) {
     --marca-escura: #1d7a40;
@@ -93,6 +94,41 @@
     --sombra-flutuante: 0 8px 28px rgba(0, 0, 0, 0.5);
     color-scheme: dark;
   }
+}
+
+/* Escuro escolhido na barra lateral (Tema). Igual ao bloco do sistema acima. */
+:root[data-tema="escuro"] {
+  --marca-escura: #1d7a40;
+  --primario-hover: #17693a;
+  --verde-700: #7bd68c;
+  --verde-600: #4fb866;
+  --verde-100: #1c2b22;
+  --verde-50: #162019;
+  --fundo: #0f1512;
+  --superficie: #151c18;
+  --superficie-2: #1b2420;
+  --borda: #27312b;
+  --borda-forte: #38453d;
+  --borda-campo: #6b7a71;
+  --texto: #e7eee9;
+  --texto-2: #b4c0b8;
+  --texto-3: #8f9c94;
+  --foco: #7bd68c;
+  --ok: #7bd68c;
+  --ok-fundo: #1c2b22;
+  --aviso: #f0c35a;
+  --aviso-fundo: #33290f;
+  --erro: #ff8f80;
+  --erro-fundo: #3a1a17;
+  --info: #8cc4ef;
+  --info-fundo: #15293a;
+  --pendente: #f08a3c;
+  --pendente-texto: #2a1500;
+  --grafico-barra: #4f8a63;
+  --grafico-destaque: #7bd68c;
+  --grafico-grade: #222c26;
+  --sombra-flutuante: 0 8px 28px rgba(0, 0, 0, 0.5);
+  color-scheme: dark;
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -169,6 +205,12 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .cartao-usuario .nome, .cartao-usuario .perfil { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .botao-sair { display: grid; place-items: center; flex: none; width: 34px; height: 34px; background: none; border: 0; color: var(--texto-3); border-radius: var(--raio-p); cursor: pointer; }
 .botao-sair:hover { color: var(--texto); background: var(--superficie-2); }
+.linha-tema { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 2px; font-size: 0.82rem; color: var(--texto-2); }
+.seletor-tema { display: inline-grid; grid-auto-flow: column; gap: 2px; padding: 2px; border-radius: var(--raio-p); background: var(--superficie-2); }
+.seletor-tema button { display: grid; place-items: center; width: 32px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--texto-3); cursor: pointer; }
+.seletor-tema button:hover { color: var(--texto); }
+.seletor-tema button[aria-pressed="true"] { background: var(--superficie); color: var(--texto); box-shadow: 0 0 0 1px var(--borda); }
+.seletor-tema svg { width: 16px; height: 16px; }
 
 .principal { min-width: 0; display: flex; flex-direction: column; height: 100vh; overflow-y: auto; }
 .conteudo { padding: 28px 32px 48px; max-width: 1240px; width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 22px; }
@@ -730,7 +772,7 @@ table.tabela { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
   .logo { padding: 0; }
   .lateral-rodape { display: contents; }
   .cartao-usuario { margin-left: auto; padding: 0; border: 0; }
-  .cartao-usuario .textos, .selo-mock { display: none; }
+  .cartao-usuario .textos, .selo-mock, .lateral-rodape .linha-tema { display: none; }
   .uso-mes { order: 5; flex-basis: 100%; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 6px 12px; }
   .uso-mes:not(:has(.uso-situacao)) { display: none; }
   .uso-topo { justify-content: flex-start; gap: 6px; }
@@ -762,6 +804,7 @@ table.tabela { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
   .mais-botao.ativo { background: var(--barra-ativo); color: var(--texto); font-weight: 600; }
   .mais-painel { position: absolute; right: 4px; bottom: calc(100% + 10px); min-width: 210px; display: flex; flex-direction: column; padding: 6px; background: var(--superficie); border: 1px solid var(--borda); border-radius: var(--raio); box-shadow: var(--sombra-flutuante); }
   .mais-painel[hidden] { display: none; }
+  .mais-painel .linha-tema { margin-top: 4px; padding: 10px 12px 6px; border-top: 1px solid var(--borda); }
   .compositor { position: sticky; bottom: calc(61px + env(safe-area-inset-bottom)); z-index: 5; }
   .mais-painel a { flex: none; flex-direction: row; justify-content: flex-start; gap: 11px; padding: 10px 12px; font-size: 0.9rem; text-align: left; }
   .conteudo { padding: 20px 16px 40px; }
@@ -814,7 +857,8 @@ table.tabela { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
 /* Telas de toque: alvos de pelo menos 44 px (WCAG 2.5.5 e guias de iOS e Android). No desktop nada muda. */
 @media (pointer: coarse) {
   .botao, .botao.pequeno, .chip, .entrada, select.entrada, .pergunta-campo, .pergunta-agente,
-  .alternador button, .filtro-segmentado button, .botao-sair, .logo { min-height: 44px; }
+  .alternador button, .filtro-segmentado button, .seletor-tema button, .botao-sair, .logo { min-height: 44px; }
+  .seletor-tema button { min-width: 44px; }
   .botao-sair { min-width: 44px; }
   .botao-texto { min-height: 44px; }
   .so-teclado { display: none; }

@@ -21,7 +21,8 @@ import { sessao } from "./sessao.js";
 import { h, limpar, iniciais, ROTULOS, formatar } from "./util.js";
 import { icone, logoMarca } from "./icones.js";
 import { abrirDialogo } from "./telas/dialogo.js";
-import { medidorGasto, avisoDeLimite } from "./telas/componentes.js";
+import { medidorGasto, avisoDeLimite, linhaDeTema } from "./telas/componentes.js";
+import { aplicarTema } from "./tema.js";
 import { telaLogin } from "./telas/login.js";
 import { telaPainel } from "./telas/painel.js";
 import { telaChat } from "./telas/chat.js";
@@ -30,6 +31,7 @@ import { telaMonitoramento } from "./telas/monitoramento.js";
 import { telaConectores } from "./telas/conectores.js";
 import { telaAutomacoes, usaAutomacoes } from "./telas/automacoes.js";
 
+aplicarTema();
 const raiz = document.getElementById("app");
 let limparTelaAnterior = null;
 
@@ -154,6 +156,7 @@ function pedirReinicioDaDemo() {
 function menuMais(secundarios, rotaAtual) {
   const painel = h("div", { class: "mais-painel", id: "mais-painel", hidden: true },
     secundarios.map((n) => h("a", { href: `#/${n.rota}`, "aria-current": rotaAtual === n.rota ? "page" : null }, icone(n.icone), n.rotulo)),
+    linhaDeTema(),
   );
   const paginaDentro = secundarios.some((n) => n.rota === rotaAtual);
   const botao = h("button", {
@@ -207,6 +210,7 @@ function barraLateral(usuario, rotaAtual) {
     h("div", { class: "lateral-rodape" },
       h("div", { class: "uso-mes", id: "uso-mes" }),
       seloMock,
+      linhaDeTema(),
       h("div", { class: "cartao-usuario" },
         h("div", { class: "avatar", "aria-hidden": "true" }, iniciais(usuario.nome)),
         h("div", { class: "textos" },
