@@ -120,11 +120,25 @@ export function telaDetalheDeAutomacao({ automacaoId, consulta, ir, atualizarSel
     return h("section", { class: "cartao", "aria-labelledby": "titulo-instrucao" },
       h("div", { class: "cartao-titulo" }, h("h2", { id: "titulo-instrucao" }, "Instrução"), h("span", { class: "dica" }, "O texto que o agente recebe em cada execução")),
       h("p", { class: "instrucao-automacao" }, a.instrucao),
-      h("p", { class: "texto-3 nota-instrucao" }, "Sem você olhando, o agente só lê e prepara. Qualquer envio ou alteração espera a sua confirmação."),
+      h("p", { class: "texto-3 nota-instrucao" }, a.envio?.sozinho
+        ? "Sem você olhando, o agente lê e prepara. Só o envio que você fixou sai sozinho. Qualquer outra alteração espera a sua confirmação."
+        : "Sem você olhando, o agente só lê e prepara. Qualquer envio ou alteração espera a sua confirmação."),
     );
   }
 
   const situacaoSemProxima = (a) => ({ concluida: "Já rodou", perdida: "Não rodou" })[a.motivo_pausa] ?? "Pausada";
+
+  /** Para onde o resultado vai e se sai sozinho ou espera na fila. O e-mail aparece mascarado: a API nunca devolve o endereço inteiro. */
+  function cartaoDoEnvio(a) {
+    if (!a.envio) return null;
+    return h("section", { class: "cartao", "aria-labelledby": "titulo-envio" },
+      h("div", { class: "cartao-titulo" }, h("h2", { id: "titulo-envio" }, "Envio do resultado")),
+      h("p", { class: "resumo-envio" }, a.envio.resumo),
+      h("p", { class: "texto-3" }, a.envio.sozinho
+        ? "Só as execuções da agenda enviam sozinhas. \"Rodar agora\" sempre deixa o envio na fila. O que tem dado sensível também espera você."
+        : "Cada envio espera na caixa \"Aguardando você\" até você conferir e enviar."),
+    );
+  }
 
   function cartaoDaAgenda(a) {
     return h("section", { class: "cartao", "aria-labelledby": "titulo-agenda" },
@@ -209,6 +223,7 @@ export function telaDetalheDeAutomacao({ automacaoId, consulta, ir, atualizarSel
       resumo(a),
       cartaoDaInstrucao(a),
       h("div", { class: "grade-detalhe" }, cartaoDaAgenda(a), cartaoDeSaude(a)),
+      cartaoDoEnvio(a),
       historico(a),
     );
   }

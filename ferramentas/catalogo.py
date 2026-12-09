@@ -123,6 +123,15 @@ def ferramentas_para_automacao(nomes):
     )
 
 
+def ferramentas_para_simulacao(nomes):
+    """As `nomes` que o teste de um agente em criação pode usar: só leitura e cálculo.
+
+    Escrita fica de fora, mesmo a em duas fases: o teste não tem cartão de confirmação, e a
+    `solicitar_ferramenta_ausente` registraria um pedido de verdade. Sai também o nome que o catálogo não conhece."""
+    fichas = (_buscar(nome) for nome in nomes)
+    return tuple(ficha.nome for ficha in fichas if ficha is not None and ficha.acesso != "escrita")
+
+
 def ferramentas_liberadas(usuario, ferramentas_do_agente):
     """O que o modelo pode usar agora: liberado para a pessoa, no agente, ativo e com a integração ligada."""
     # [aqui conectamos com agentes: lista de ferramentas da configuração do agente, KAN-55]

@@ -134,7 +134,9 @@ def enviar_mensagem(
     execucao_id = uuid.uuid4().hex
     agentes.exigir_execucao(linha, execucao_id)
     agente = agentes.agentes[linha.id]
-    ferramentas_do_agente, prompt_sistema = configuracao_do_agente(agente, linha.ferramentas or ())
+    ferramentas_do_agente, prompt_sistema = configuracao_do_agente(
+        agente, linha.ferramentas or (), linha.instrucoes, linha.objetivo
+    )
     if conversa.origem == automacoes.ORIGEM_DA_CONVERSA:  # automação não cria automação, nem na resposta da pessoa
         ferramentas_do_agente = tuple(n for n in ferramentas_do_agente if n not in catalogo.NAO_RODAM_EM_AUTOMACAO)
 

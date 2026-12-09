@@ -223,6 +223,15 @@ class FerramentaComConfirmacao(Ferramenta):
     def efetivar(self, conteudo, usuario):
         raise ErroFerramenta("ferramenta_inativa", "Ferramenta ainda sem lógica.")
 
+    def destino_do_envio(self, conteudo):
+        """Para onde o texto vai (endereço, canal ou chat), como `envio_automatico` compara com o destino que a
+        automação fixou. None: esta ferramenta não envia para um destino que uma automação possa fixar."""
+        return
+
+    def com_dado_sensivel(self, conteudo):
+        """O texto leva dado que a máscara escondeu ou código de lojista? Nesse caso o envio sozinho não vale."""
+        return False
+
     def rodar_com_contexto(self, argumentos, usuario, contexto):
         conteudo, previa = self.montar(argumentos, usuario)
         return _como_mostrar(_guardar(self, usuario, contexto, conteudo, previa))
@@ -246,7 +255,7 @@ def _expira_em(pedido):
 
 def _como_mostrar(pedido):
     """O que o agente (e o terminal) recebe da prévia: sem os campos que são só da interface."""
-    escondidos = pedido.ferramenta.campos_so_da_interface
+    escondidos = (*pedido.ferramenta.campos_so_da_interface, *pedido.conteudo.get("campos_so_da_interface", ()))
     mostrar = {
         "confirmacao_id": pedido.confirmacao_id,
         "situacao": AGUARDANDO,
@@ -590,6 +599,19 @@ def confirmacoes_da_execucao(execucao_id, usuario):
         ]
     _registrar_expirados(vencidos)
     return lista
+
+
+def previas_da_execucao_para_envio(execucao_id, id_usuario):
+    """O que `envio_automatico` precisa para decidir cada prévia desta execução, na ordem em que foram montadas:
+    `(confirmacao_id, nome da ferramenta, destino, com dado sensível)`. Só as já entregues ao agente (`liberado`)."""
+    if execucao_id is None:
+        return []
+    with TRAVA_DOS_PEDIDOS:
+        return [
+            (p.confirmacao_id, p.ferramenta.nome, p.ferramenta.destino_do_envio(p.conteudo), p.ferramenta.com_dado_sensivel(p.conteudo))
+            for p in PEDIDOS.values()
+            if p.liberado and p.id_usuario == id_usuario and p.contexto.get("execucao_id") == execucao_id
+        ]
 
 
 def confirmacao_da_execucao(execucao_id, usuario):

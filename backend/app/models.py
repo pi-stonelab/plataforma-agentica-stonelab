@@ -64,8 +64,56 @@ class Agente(Base):
     dono_id: Mapped[str] = mapped_column(String(32), index=True)
     visibilidade: Mapped[str] = mapped_column(String(16), default="privado")
     ferramentas: Mapped[list] = mapped_column(Json, default=list)
+    # O roteiro de trabalho que quem criou escreveu, em linguagem comum. Vazio nos agentes da demo e nos antigos: o
+    # prompt é então só o da plataforma. Nunca dá permissão: quem libera ferramenta e lojista é o catálogo.
+    instrucoes: Mapped[str] = mapped_column(Text, default="")
     ativo: Mapped[bool] = mapped_column(Boolean, default=True)
     criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
+
+
+class AgenteHistorico(Base):
+    """Uma linha por versão do agente (criação e cada edição), para ver o que mudou e quem mudou."""
+
+    __tablename__ = "agente_historico"
+    __table_args__ = (UniqueConstraint("agente_id", "versao"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    agente_id: Mapped[str] = mapped_column(ForeignKey("agentes.id"), index=True)
+    versao: Mapped[int] = mapped_column(Integer)
+    autor_id: Mapped[str] = mapped_column(String(32))
+    motivo: Mapped[str] = mapped_column(String(16))  # "criacao" ou "edicao"
+    nome: Mapped[str] = mapped_column(String(120))
+    objetivo: Mapped[str] = mapped_column(Text, default="")
+    instrucoes: Mapped[str] = mapped_column(Text, default="")
+    ferramentas: Mapped[list] = mapped_column(Json, default=list)
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
+
+
+class Rascunho(Base):
+    """O agente em criação (frontend/CONTRATO_API.md, §6.4). É de quem o abriu: os outros recebem 404.
+
+    A `ficha` guarda só nomes e textos; objetos de ferramenta, risco e custo são calculados a cada leitura, com o
+    catálogo e as permissões da pessoa naquele momento.
+    """
+
+    __tablename__ = "rascunhos"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)  # "rs_" + hex
+    dono_id: Mapped[str] = mapped_column(ForeignKey("usuarios.id"), index=True)
+    etapa: Mapped[str] = mapped_column(String(12), default="proposta")  # "proposta" ou "aprovado"
+    descricao: Mapped[str] = mapped_column(Text)
+    perguntas: Mapped[list] = mapped_column(Json, default=list)
+    respostas: Mapped[dict] = mapped_column(Json, default=dict)
+    conversa: Mapped[list] = mapped_column(Json, default=list)  # os ajustes em conversa: {"autor": "pessoa" | "plataforma", "texto": ...}
+    ficha: Mapped[dict] = mapped_column(Json)
+    mensagem: Mapped[str | None] = mapped_column(Text)
+    testado: Mapped[bool] = mapped_column(Boolean, default=False)
+    agente_id: Mapped[str | None] = mapped_column(String(64))  # preenchido quando vira agente (ou quando a edição é salva)
+    # Rascunho de edição: o agente que ele vai atualizar e a versão dele quando a edição abriu. Vazios na criação.
+    agente_origem_id: Mapped[str | None] = mapped_column(String(64))
+    agente_versao_base: Mapped[int | None] = mapped_column(Integer)
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
+    atualizado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
 
 
 class AgenteConvidado(Base):
@@ -178,6 +226,9 @@ class Automacao(Base):
     hora: Mapped[str] = mapped_column(String(5))  # "HH:MM", horário de Brasília
     data_unica: Mapped[date | None] = mapped_column(Date)  # o dia (Brasília) da agenda uma_vez; vazio nas outras
     criada_por: Mapped[str] = mapped_column(String(8), default="tela")  # tela ou chat (a ferramenta criar_automacao)
+    # Para onde a automação envia e se o envio sai sozinho: {sozinho, liberar_texto_de_terceiros, destinos: [{ferramenta,
+    # destino}]}, um destino por forma de envio (e-mail digitado, canal do Slack, chat do Telegram). Vazio: tudo vira prévia.
+    envio: Mapped[dict | None] = mapped_column(Json, default=None)
     ativa: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
     # manual, falhas_seguidas, sem_acesso; na agenda uma_vez também concluida (já rodou) ou perdida (a API estava fora)
     motivo_pausa: Mapped[str | None] = mapped_column(String(20))

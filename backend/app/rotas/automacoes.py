@@ -8,7 +8,7 @@ from collections import Counter
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from ferramentas import confirmacoes
+from ferramentas import confirmacoes, envio_automatico
 from pydantic import BaseModel, Field
 from seguranca.permissoes import AcessoNegado
 from sqlalchemy import delete, select, update
@@ -32,6 +32,17 @@ MENSAGEM_DEPOSITO = "Não foi possível descartar as prévias pendentes. Nada fo
 MODO_MOCK = "mock"
 
 
+class DestinoDoEnvio(BaseModel):
+    ferramenta: str
+    destino: str | None = None  # vazio: mantém o destino que a automação já tem para esta forma de envio
+
+
+class EnvioDaAutomacao(BaseModel):
+    sozinho: bool = False
+    liberar_texto_de_terceiros: bool = False
+    destinos: list[DestinoDoEnvio] = Field(default_factory=list, max_length=3)
+
+
 class NovaAutomacao(BaseModel):
     nome: str
     agente_id: str
@@ -40,6 +51,7 @@ class NovaAutomacao(BaseModel):
     dias_semana: list[int] = Field(default_factory=list)
     hora: str
     data: str | None = None  # AAAA-MM-DD, só na frequência uma_vez
+    envio: EnvioDaAutomacao | None = None
     ativa: bool = True
 
 
@@ -53,6 +65,7 @@ class EdicaoDaAutomacao(BaseModel):
     dias_semana: list[int] | None = None
     hora: str | None = None
     data: str | None = None
+    envio: EnvioDaAutomacao | None = None  # vazio apaga o envio; os destinos sem valor mantêm o que já está guardado
     ativa: bool | None = None
 
 
@@ -101,6 +114,7 @@ def criar_automacao(
         dias_semana=pedido.dias_semana,
         hora=pedido.hora,
         data=pedido.data,
+        envio=pedido.envio.model_dump() if pedido.envio else None,
         ativa=pedido.ativa,
     )
     return automacao_saida(sessao, automacao, 0)
@@ -129,6 +143,14 @@ def interpretar_frase(
         else None
     )
     return interpretar_automacao.interpretar(frase, candidatos, id_do_geral, reescrever)
+
+
+@router.get("/automacoes/destinos")
+def listar_destinos(acesso: AcessoComFerramentas) -> dict:
+    """Os canais do Slack e os chats do Telegram que o formulário oferece como destino do envio de uma automação, e quais
+    formas de envio já funcionam para a pessoa (`prontidao`)."""
+    id_usuario = acesso.ferramentas.id_usuario
+    return {**envio_automatico.destinos_liberados(id_usuario), "prontidao": envio_automatico.prontidao(id_usuario)}
 
 
 @router.get("/automacoes/sugestoes")
@@ -166,6 +188,8 @@ def editar_automacao(
     if "agente_id" in enviados and pedido.agente_id != automacao.agente_id:
         automacoes.exigir_agente_executavel(sessao, acesso, pedido.agente_id or "")
         mudancas["agente_id"] = pedido.agente_id
+    if "envio" in enviados:
+        mudancas["envio"] = automacoes.validar_envio(pedido.envio.model_dump() if pedido.envio else None, automacao.envio)
     muda_a_agenda = bool(enviados & {"frequencia", "dias_semana", "hora", "data"})
     if muda_a_agenda:
         frequencia, dias, hora, dia = automacoes.validar_agenda(
@@ -288,6 +312,7 @@ def automacao_saida(sessao: Session, automacao: models.Automacao, pendencias: in
         "dias_semana": automacao.dias_semana,
         "hora": automacao.hora,
         "data": automacao.data_unica.isoformat() if automacao.data_unica else None,
+        "envio": automacoes.envio_saida(automacao.envio),
         "agenda_texto": automacoes.texto_da_agenda_de(automacao),
         "ativa": automacao.ativa,
         "motivo_pausa": automacao.motivo_pausa,

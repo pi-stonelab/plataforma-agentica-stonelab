@@ -18,11 +18,11 @@ function podeNoAgenteAtivo(usuario, acao, agente) {
     case "Supervisor": {
       const areas = [usuario.area, ...(usuario.areas_extras || [])];
       if (areas.includes(agente.area) || agente.dono === usuario.id) return true;
-      return agente.convidados.includes(usuario.id) && (acao === "VER" || acao === "EXECUTAR");
+      return (agente.visibilidade === "publico" || agente.convidados.includes(usuario.id)) && (acao === "VER" || acao === "EXECUTAR");
     }
     case "Colaborador":
       if (agente.dono === usuario.id) return true;
-      return agente.convidados.includes(usuario.id) && (acao === "VER" || acao === "EXECUTAR");
+      return (agente.visibilidade === "publico" || agente.convidados.includes(usuario.id)) && (acao === "VER" || acao === "EXECUTAR");
     default: // GestorDeAcessos e desconhecidos: falha fechado
       return false;
   }

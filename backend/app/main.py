@@ -19,6 +19,7 @@ from app.agendador import Agendador
 from app.auth import segredo_do_token
 from app.automacoes import AutomacaoInvalida
 from app.config import configuracao
+from app.criacao_de_agentes import ErroDoRascunho
 from app.db import SessaoLocal, criar_tabelas
 from app.llm_client import criar_cliente
 from app.registro import gravar_execucao
@@ -30,6 +31,7 @@ from app.rotas import (
     conectores,
     conversas,
     ferramentas,
+    rascunhos,
     saude,
 )
 
@@ -73,6 +75,12 @@ def acesso_negado(_pedido: Request, _erro: AcessoNegado) -> JSONResponse:
     return JSONResponse(status_code=403, content={"detail": MENSAGEM_ACESSO_NEGADO})
 
 
+@app.exception_handler(ErroDoRascunho)
+def erro_do_rascunho(_pedido: Request, erro: ErroDoRascunho) -> JSONResponse:
+    """Criação de agente: 422 para o que a pessoa corrige, 404, 409, 403 ou 504 conforme o caso, com a mensagem fixa."""
+    return JSONResponse(status_code=erro.status_http, content={"detail": str(erro)})
+
+
 @app.exception_handler(AutomacaoInvalida)
 def automacao_invalida(_pedido: Request, erro: AutomacaoInvalida) -> JSONResponse:
     """Dado de automação que a pessoa corrige: 422 com a mensagem fixa que a validação escreveu."""
@@ -84,6 +92,7 @@ app.include_router(auth.router)
 app.include_router(agentes.router)
 app.include_router(conversas.router)
 app.include_router(automacoes.router)
+app.include_router(rascunhos.router)
 app.include_router(conectores.router)
 app.include_router(ferramentas.router)
 app.include_router(auditoria.router)

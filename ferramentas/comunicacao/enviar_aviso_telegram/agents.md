@@ -39,4 +39,6 @@ confirmação).
   link do bot com um código de 10 minutos; `.../conferir` o procura nas mensagens do bot e guarda o chat cifrado).
   O modelo nunca vê o número do chat. `montar` já recusa `eu` sem vínculo.
 - LGPD: o texto passa pela máscara de texto livre antes da prévia, e é esse texto que sai.
+- Automações: o dono pode fixar um chat e deixar o aviso sair sozinho (`ferramentas/envio_automatico.py`), com as mesmas
+  travas do e-mail e do Slack. O chat `eu` só vale se a pessoa tiver vinculado o Telegram.
 - Integração: `telegram` (`integracoes/telegram/README.md`). Situação: ativa; modo simulado em memória.

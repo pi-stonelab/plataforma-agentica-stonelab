@@ -48,6 +48,14 @@ def leu_ha_pouco(id_usuario):
     return instante is not None and agora() - instante < JANELA_EM_SEGUNDOS
 
 
+def leu_desde(id_usuario, instante):
+    """`id_usuario` leu conteúdo de terceiros depois de `instante` (um valor de `agora()`)? É o que uma execução
+    sem ninguém olhando precisa saber: o que ela leu, não o que a pessoa leu antes em outra conversa."""
+    with _TRAVA:
+        ultima = _ULTIMA_LEITURA.get(id_usuario)
+    return ultima is not None and ultima >= instante
+
+
 def esquecer_tudo():
     """Só para os testes."""
     with _TRAVA:

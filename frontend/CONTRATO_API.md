@@ -31,13 +31,15 @@ Não é preciso abrir nenhum arquivo `.js` do front: cada rota, campo, código d
 | 9 | `POST /conversas/{id}/mensagens` | 2 (SSE na 3) | dono da conversa + `EXECUTAR` | Chat |
 | 10 | `POST /conversas/{id}/confirmacoes/{confirmacao_id}` | 3 | dono da conversa + `EXECUTAR` | Chat |
 | 11 | `GET /ferramentas` | 3 | todos menos `GestorDeAcessos` | Criação guiada |
-| 12 | `POST /rascunhos` | 3 | todos menos `GestorDeAcessos` | Criação guiada |
+| 12 | `POST /rascunhos` | 3 | quem usa ferramentas (não `AdminGlobal`, `Auditor` nem `GestorDeAcessos`) | Criação guiada |
 | 13 | `GET /rascunhos/{id}` | 3 | dono do rascunho | Criação guiada |
 | 14 | `POST /rascunhos/{id}/respostas` | 3 | dono do rascunho | Criação guiada |
 | 15 | `POST /rascunhos/{id}/ajustes` | 3 | dono do rascunho | Criação guiada |
 | 16 | `PATCH /rascunhos/{id}` | 3 | dono do rascunho | Criação guiada |
 | 17 | `POST /rascunhos/{id}/simulacao` | 3 | dono do rascunho | Criação guiada |
 | 18 | `POST /rascunhos/{id}/aprovar` | 3 | dono do rascunho | Criação guiada |
+| 18a | `POST /agentes/{id}/edicao` | 3 | quem pode `EDITAR` o agente | Painel (botão Editar), Criação guiada |
+| 18b | `POST /rascunhos/{id}/salvar` | 3 | dono do rascunho de edição | Criação guiada |
 | 19 | `GET /monitoramento/resumo?dias=` | 3 | todos menos `GestorDeAcessos` | Monitoramento |
 | 20 | `GET /monitoramento/uso-diario?dias=` | 3 | todos menos `GestorDeAcessos` | Monitoramento |
 | 21 | `GET /monitoramento/agentes?dias=` | 3 | todos menos `GestorDeAcessos` | Monitoramento |
@@ -355,7 +357,7 @@ Todos inteiros, menos `custo` (reais, simulado). São os mesmos números gravado
 - `destinatario_externo` (`bool`, padrão `false`): `true` quando o e-mail vai para um endereço digitado. O cartão mostra o `aviso` em destaque e só habilita "Confirmar e executar" depois de a pessoa marcar "Conferi o destinatário".
 - `exige_endereco_digitado` (`bool`, padrão `false`): `true` quando o texto leva dado sensível (ou o assistente leu conteúdo de terceiros há pouco). No lugar da caixa, o cartão mostra um campo "Digite o endereço do destinatário" e só habilita "Confirmar e executar" com o campo preenchido; quem confere o endereço é o back-end. Sempre vem junto de `destinatario_externo: true`.
 - `aviso` (texto ou `null`): orientação para mostrar acima dos campos. Em `enviar_email`, o campo "Enviado por" diz de qual conta o e-mail sai (a escolha da pessoa em Conectores).
-- Rótulo do botão de confirmar: "Confirmar e criar" quando `ferramenta` é `criar_automacao`; nas demais, "Confirmar e executar".
+- Rótulo do botão de confirmar: "Confirmar e criar" quando `ferramenta` é `criar_automacao`; "Enviar" nas três de envio (`enviar_email`, `enviar_mensagem_slack`, `enviar_aviso_telegram`); nas demais, "Confirmar e executar".
 - `situacao`: `"pendente"` \| `"aprovada"` \| `"cancelada"`. Depois da decisão, o back-end atualiza a mensagem original, para o histórico (`GET /conversas/{id}`) mostrar "Confirmado por você" ou "Cancelado" no lugar dos botões.
 
 ### 4.10 `Ferramenta` (itens de `GET /ferramentas` e de `Ficha.ferramentas`)
@@ -514,71 +516,67 @@ Saída `200`: `Ferramenta[]` (4.10) com o **catálogo inteiro** (hoje 59, inclus
 Erro `403` para `GestorDeAcessos` (`"Seu perfil não usa ferramentas."`).
 Usado no seletor "Adicionar ferramentas" da criação guiada.
 
-### 6.4 Criação guiada de agentes (as 8 etapas do slide 11)
-Um **rascunho** guarda o progresso. É da pessoa que o criou (os outros recebem `404`).
-As etapas "Entender", "Perguntar", "Propor" e "Ajustar" podem ser feitas pelo modelo; o formato de saída é que precisa ser este.
+### 6.4 Criação guiada de agentes (quatro passos: descrever, proposta, testar, publicar)
+A pessoa descreve o problema em linguagem comum e a plataforma devolve **o agente pronto**: nome, objetivo, um roteiro de trabalho em linguagem comum (`instrucoes`) e as ferramentas, cada uma com o motivo de ter entrado. Ela edita o que quiser, testa o rascunho de verdade e escolhe quem pode usar.
+Um **rascunho** guarda o progresso. É da pessoa que o criou (os outros recebem `404`). Quem escreve a proposta é o modelo; se ele falhar, as regras do catálogo escrevem uma proposta mais simples, no mesmo formato. Perfis que não usam ferramentas (`AdminGlobal`, `Auditor`, `GestorDeAcessos`) recebem `403` em todas as rotas abaixo.
 
 #### Objeto `Rascunho`
 ```json
 {
-  "id": "rs-1",
-  "etapa": "perguntas",
-  "descricao": "Todo dia recebo pedidos de lojistas para calcular multa de fatura atrasada...",
+  "id": "rs_3f9a1c0d2b7e4a65",
+  "etapa": "proposta",
+  "descricao": "Antes de ligar para um lojista, quero ver o cadastro e os chamados dele...",
   "area": "AtendimentoCliente",
-  "entendimento": {
-    "objetivo": "Calcular multa de faturas atrasadas",
-    "quando": "Todo dia",
-    "sistemas": ["CRM simulado", "SQL simulado"],
-    "dados": ["Cadastro de clientes", "Faturas, multas e cobrança"]
-  },
-  "perguntas": [ /* Pergunta */ ],
+  "perguntas": [],
   "respostas": {},
-  "ficha": null,
-  "mensagem": "Entendi o pedido. Faltam alguns detalhes: escolha as opções abaixo.",
+  "conversa": [],
+  "ficha": { /* Ficha */ },
+  "mensagem": "Montei o agente. Leia o roteiro, ajuste o que quiser e teste antes de criar.",
   "testado": false,
-  "criado_em": "2026-11-12T15:00:00-03:00"
+  "agente_id": null,
+  "edicao_de": null,
+  "criado_em": "2026-12-08T15:00:00-03:00"
 }
 ```
 | Campo | Observação |
 | --- | --- |
-| `etapa` | `"perguntas"` (sem ficha) → `"proposta"` (com ficha) → `"aprovado"` (virou agente) |
-| `area` | A área de quem criou |
-| `entendimento` | Etapa 2. `quando` pode ser `"A confirmar"`; `sistemas` e `dados` podem ser listas vazias |
+| `etapa` | `"proposta"` (aberto, sempre com `ficha`) → `"aprovado"` (virou agente; só leitura, qualquer outra rota de escrita responde `409`) |
+| `conversa` | Os ajustes em conversa, do mais antigo ao mais novo: `[{"autor": "pessoa" \| "plataforma", "texto": "..."}]`. Cada `POST .../ajustes` acrescenta a fala da pessoa e a resposta da plataforma. Guarda as últimas 20 mensagens; nunca tem dado pessoal (o texto passa pela mesma checagem de CPF, cartão, e-mail e telefone) |
+| `edicao_de` | `null` num rascunho que cria agente novo. Num rascunho de edição: `{"agente_id", "nome", "visibilidade": "privado" \| "convidados" \| "publico", "versao", "automacoes_suas", "mudancas": [...]}`. `versao` é a que o agente tem agora (0 se ele nunca foi editado e não tem histórico); `automacoes_suas` conta só as automações ativas da própria pessoa com este agente; `mudancas` lista, em frases, o que muda se a edição for salva agora (`nome trocado para "X"`, `objetivo reescrito`, `X entrou na ficha`, `X saiu da ficha`, `roteiro reescrito`) e vem vazia enquanto nada mudou |
+| `perguntas` | Quase sempre `[]`. O modelo só pergunta quando falta algo que muda a escolha das ferramentas (no máximo 2). Depois de respondidas, volta a `[]` |
 | `respostas` | `{id_pergunta: valor}`, acumulando o que já foi respondido |
-| `ficha` | `null` até as perguntas serem respondidas. Depois, um objeto `Ficha` |
-| `mensagem` | Texto do "assistente" no topo da etapa (ex.: o que mudou depois de um ajuste). Pode ser `null` |
-| `testado` | `true` depois de uma simulação. O front só libera "Aprovar" com `testado: true` |
+| `ficha` | Sempre presente: a proposta já nasce pronta, mesmo com pergunta pendente |
+| `mensagem` | Texto do assistente no topo (o que foi montado, o que mudou depois de um ajuste, o que ficou de fora). Pode ser `null` |
+| `testado` | `true` depois de uma simulação **da ficha de agora**. Qualquer mudança na ficha volta para `false` |
+| `agente_id` | Preenchido quando `etapa` vira `"aprovado"` |
 
 #### Objeto `Pergunta`
 ```json
 {
-  "id": "dados",
-  "texto": "Quais dados o agente precisa consultar?",
-  "multipla": true,
+  "id": "alvo",
+  "texto": "O agente atende lojistas de qual porte?",
+  "multipla": false,
   "opcoes": [
-    { "valor": "clientes", "rotulo": "Cadastro de clientes" },
-    { "valor": "faturas", "rotulo": "Faturas, multas e cobrança" }
+    { "valor": "pme", "rotulo": "Pequenas e médias" },
+    { "valor": "chave", "rotulo": "Contas-chave" }
   ],
-  "sugestao": ["clientes", "faturas"]
+  "sugestao": null
 }
 ```
-- `multipla: true` → caixas de marcar, e a resposta é uma **lista** de `valor`. `false` → botões de opção, e a resposta é **um** `valor` (string).
+- `multipla: true` → caixas de marcar, e a resposta é uma **lista** de `valor`. `false` → botões de opção, e a resposta é **um** `valor` (string). Só perguntas de múltipla escolha, de 2 a 6 opções.
 - `sugestao`: o que já vem marcado (lista se `multipla`, string se não; pode ser `null`).
-- Só perguntas de múltipla escolha. Não há campo de texto livre.
 
 #### Objeto `Ficha`
 ```json
 {
-  "nome": "Assistente de Cobrança",
-  "objetivo": "Calcular multa de faturas atrasadas",
+  "nome": "Assistente de Cadastro",
+  "objetivo": "Consultar o cadastro do lojista e listar os chamados dele.",
   "area": "AtendimentoCliente",
-  "passos": [
-    "Entender o pedido do funcionário e perguntar o que faltar",
-    "Consultar cadastro de clientes",
-    "Calcular multa e juros da fatura em atraso",
-    "Responder com um resumo claro, sem inventar dados"
+  "instrucoes": "1. Peça o código do lojista.\n2. Consulte o cadastro.\n3. Liste os chamados e responda curto.",
+  "ferramentas": [ /* Ferramenta (4.10) + "por_que" */ ],
+  "removidas": [
+    { "nome": "listar_faturas_em_atraso", "descricao": "Lista as faturas em atraso.", "motivo": "O seu cargo não usa dados financeiros." }
   ],
-  "ferramentas": [ /* Ferramenta (4.10) */ ],
   "risco": "medio",
   "usos_mes_estimados": 50,
   "custo_estimado_mes": 2.75,
@@ -586,42 +584,55 @@ As etapas "Entender", "Perguntar", "Propor" e "Ajustar" podem ser feitas pelo mo
   "permissoes": {
     "ok": true,
     "avisos": [
-      { "nivel": "aviso", "texto": "listar_faturas_em_atraso ainda está planejada: o agente só poderá usá-la depois de ativada." },
       { "nivel": "info", "texto": "Usa dados pessoais ou sigilosos: CPF, cartão e dados bancários são mascarados antes de chegar ao modelo." }
     ]
   }
 }
 ```
-| Campo | Regra sugerida (a mesma do mock) |
+| Campo | Regra |
 | --- | --- |
-| `ferramentas` | Objetos completos (4.10), sempre incluindo `solicitar_ferramenta_ausente` |
-| `risco` | `"alto"` se tem ferramenta de escrita; senão `"medio"` se tem sensibilidade `pessoal` ou `sigilosa`; senão `"baixo"` |
-| `usos_mes_estimados` | Da pergunta "Quantas vezes por mês": poucas = 16, várias = 50, muitas = 110 |
-| `custo_estimado_mes` | `usos × 5.500 tokens ÷ 1.000 × preço simulado por 1k tokens` (o mock usa R$ 0,01) |
+| `instrucoes` | O roteiro do agente: texto puro, de 3 a 7 passos numerados, até 2.000 caracteres. É o "workflow" que a pessoa edita. **Não dá permissão a nada**: o catálogo confere o cargo de quem usa o agente a cada chamada, e as regras da plataforma vêm depois do roteiro no prompt |
+| `ferramentas` | Objetos completos (4.10) mais `por_que` (uma frase do motivo de a ferramenta ter entrado, ou `null`). Sempre termina com `solicitar_ferramenta_ausente` |
+| `removidas` | Até 3 ferramentas que combinavam com a descrição, mas que o cargo da pessoa não usa. `motivo` está em português simples. Só informa: não entra na ficha |
+| `risco` | `"alto"` se tem ferramenta de escrita (a `solicitar_ferramenta_ausente` não conta); senão `"medio"` se tem sensibilidade `pessoal` ou `sigilosa`; senão `"baixo"` |
+| `usos_mes_estimados` | Começa em 50. A pessoa muda na tela de publicar (de 1 a 1.000) |
+| `custo_estimado_mes` | `usos × tokens por uso ÷ 1.000 × preço simulado por 1k tokens` (hoje R$ 0,01). Tokens por uso = 3.100 × (4 + número de ferramentas, sem a `solicitar_ferramenta_ausente`), no máximo 10 passos; medido com o Qwen3 em 08/12 (`criacao_de_agentes.tokens_por_uso`) |
 | `economia_horas_mes` | `usos × 15 minutos ÷ 60`, arredondado |
 | `permissoes.avisos[].nivel` | `"erro"`: ferramenta não liberada para a pessoa. `"aviso"`: ferramenta `planejada` ou `inativa`. `"info"`: escrita pede confirmação; dados sensíveis são mascarados |
-| `permissoes.ok` | `true` só se **todas** as ferramentas estão `liberada`. Com `false`, o front bloqueia "Aprovar" |
+| `permissoes.ok` | `true` só se **todas** as ferramentas estão `liberada`. Com `false`, o front bloqueia "Criar agente" |
+
+Todo texto que a pessoa escreve (descrição, nome, objetivo, roteiro, ajuste, exemplo) é conferido: CPF, cartão, e-mail e telefone dão `422`. O código de lojista (`M00001`) pode.
 
 #### Rotas da criação guiada
 Todas devolvem o `Rascunho` atualizado, menos `simulacao` e `aprovar`.
 
-| Rota e corpo | Etapa | O que faz | Erros |
+| Rota e corpo | Passo | O que faz | Erros |
 | --- | --- | --- | --- |
-| `POST /rascunhos` `{"descricao": "..."}` | 1–3 | Cria o rascunho: extrai o `entendimento` e gera de 2 a 4 `perguntas` | `422` se a descrição tiver menos de 15 caracteres; `403` para `GestorDeAcessos` |
-| `GET /rascunhos/{id}` | | Retoma um rascunho (o id fica na URL do front: `#/criar/rs-1`) | `404` |
-| `POST /rascunhos/{id}/respostas` `{"respostas": {"dados": ["clientes"], "acao": "consultar", "volume": "de_5_a_20"}}` | 4–5 | Junta com as respostas anteriores, monta a `ficha` e checa a permissão de cada ferramenta. `etapa` → `"proposta"` | `404` |
-| `POST /rascunhos/{id}/ajustes` `{"texto": "adicione envio de e-mails"}` | 6 | Ajuste em linguagem simples. Devolve a ficha nova e uma `mensagem` dizendo o que mudou (ou que não entendeu) | `404`; `409` se ainda não há ficha |
-| `PATCH /rascunhos/{id}` `{"ficha": {"nome": "...", "objetivo": "...", "ferramentas": ["consultar_cliente"]}}` | 6 | Edição direta pela tela. Todos os campos são opcionais; `ferramentas` é uma lista de **nomes** e substitui a lista inteira. Recalcula risco, custo e permissões | `404`; `409` se ainda não há ficha |
-| `POST /rascunhos/{id}/simulacao` `{"exemplo": "Calcule a multa de R$ 500 com 10 dias"}` | 7 | Roda o agente com as ferramentas da ficha. **Ferramentas de escrita não executam.** Marca `testado: true` | `404`; `409` sem ficha; `422` com exemplo vazio |
-| `POST /rascunhos/{id}/aprovar` (sem corpo) | 8 | Cria o agente (dono = quem aprovou, área = a da pessoa, `ativo: true`), grava em `agente_historico` e marca `etapa: "aprovado"` | `404`; `409` sem ficha; `403` se `permissoes.ok` for falso |
+| `POST /rascunhos` `{"descricao": "..."}` | 1 | Cria o rascunho (`201`) com a proposta pronta. Mínimo de 15 e máximo de 2.000 caracteres | `422`; `403` para quem não usa ferramentas |
+| `GET /rascunhos/{id}` | | Retoma um rascunho (o id fica na URL do front: `#/criar/rs_3f9a...`) | `404` |
+| `POST /rascunhos/{id}/respostas` `{"respostas": {"alvo": "pme"}}` | 2 | Junta as respostas e escreve a proposta de novo com elas. `perguntas` volta a `[]` | `404`; `409` se já virou agente; `422` com opção que não existe na pergunta |
+| `POST /rascunhos/{id}/ajustes` `{"texto": "sempre pergunte o código do lojista"}` | 2 | Ajuste em linguagem simples, em conversa. Devolve a ficha nova, a `conversa` com mais uma troca e a `mensagem` (a última fala da plataforma): o que mudou (a frase do modelo e, depois, `Mudou: ...` com o que de fato mudou na ficha), ou uma pergunta quando o pedido é só uma reclamação ("ficou ruim"), com a ficha igual. O modelo recebe as últimas 6 mensagens, para "não, o outro" fazer sentido. Até 500 caracteres | `404`; `409`; `422` |
+| `PATCH /rascunhos/{id}` `{"ficha": {"nome": "...", "objetivo": "...", "instrucoes": "...", "ferramentas": ["consultar_cliente"], "usos_mes_estimados": 80}}` | 2 e 4 | Edição direta pela tela. Todos os campos são opcionais; `ferramentas` é uma lista de **nomes** e substitui a lista inteira (a `solicitar_ferramenta_ausente` é mantida). Ferramenta nova tem que existir e estar liberada para a pessoa | `404`; `409`; `422` |
+| `POST /rascunhos/{id}/simulacao` `{"exemplo": "Veja o cadastro do lojista M00001"}` | 3 | Roda o rascunho de verdade, com o roteiro, as ferramentas da ficha e as permissões de quem criou. **Só leitura e cálculo: ferramentas de escrita não executam.** Marca `testado: true`. Deixa o evento `SIMULAR` na auditoria e o uso em `uso_modelo` | `404`; `409`; `422`; `503` se o registro falhar; `504` se o modelo não responder |
+| `POST /rascunhos/{id}/aprovar` `{"visibilidade": "privado"}` | 4 | Cria o agente (`201`): dono = quem criou, área = a da pessoa, `ativo: true`. Grava a versão 1 em `agente_historico` e o evento `CRIAR` na auditoria. `visibilidade`: `"privado"` (padrão) ou `"publico"` (todos os funcionários das duas áreas). Convidados virão com a rota de convites | `404`; `409` se `"publico"` sem `testado: true` ou se já virou agente; `403` se `permissoes.ok` for falso; `422` com outra `visibilidade` |
+
+#### Editar um agente que já existe
+O mesmo rascunho serve: a pessoa abre uma edição, muda a ficha (cartões do roteiro, ferramentas, conversa), testa com a `simulacao` e salva. O agente só muda em `salvar`; até lá o rascunho é uma cópia de trabalho. `ajustes`, `PATCH` e `simulacao` funcionam como na criação. `etapa` fica `"proposta"` até salvar e vira `"aprovado"` depois (`agente_id` = o agente editado).
+
+| Rota e corpo | O que faz | Erros |
+| --- | --- | --- |
+| `POST /agentes/{id}/edicao` | Abre uma edição (`201`) e devolve o `Rascunho` com a ficha atual do agente e `edicao_de` preenchido. Não muda nada no agente. O agente de exemplo, sem roteiro, abre com o roteiro vazio. A lista `acoes` de `GET /agentes` diz se o botão Editar aparece (`"EDITAR"`) | `404` (não existe ou a pessoa não o vê); `403` (vê, mas não edita; perfil sem ferramentas); `409` agente desativado |
+| `POST /rascunhos/{id}/salvar` | Grava a versão nova (`200`) e devolve o `Agente` (4.2). Escreve nome, objetivo, roteiro e ferramentas, grava a linha em `agente_historico` (`versao` = a de partida + 1, `motivo` `"edicao"`) e o evento `EDITAR` na auditoria. Dono e visibilidade não mudam. Agente `convidados` ou `publico` só salva se `testado: true` | `404`; `403` (sem `EDITAR`, ou ferramenta da ficha que o cargo não usa); `409` (rascunho de agente novo, edição já salva, agente desativado, agente editado por outra pessoa depois que a edição abriu, agente aberto sem teste); `422` (nome, objetivo ou roteiro vazio; nada mudou) |
+
+`POST /rascunhos/{id}/aprovar` num rascunho de edição responde `409` ("Use Salvar nova versão"). Duas edições abertas do mesmo agente: a primeira a salvar vence e a outra recebe `409` e abre de novo. Quem tem automação com o agente não precisa fazer nada: a próxima execução já usa o roteiro novo.
 
 Saída da `simulacao`:
 ```json
 { "resposta": "...", "tipo": "final", "trajetoria": [ /* Passo */ ], "uso": { /* Uso */ }, "simulacao": true }
 ```
-Saída do `aprovar`: o `Agente` criado (4.2). O front mostra "Conversar agora", que abre uma conversa com ele (`POST /conversas`).
+Saída do `aprovar`: o `Agente` criado (4.2). O front mostra "Conversar agora", que abre uma conversa com ele (`POST /conversas`). O roteiro (`instrucoes`) **não** aparece no `Agente`: só quem cria o agente o vê, no rascunho.
 
-Tabelas novas: `rascunhos` (JSONB para `entendimento`, `perguntas`, `respostas`, `ficha`) e `agente_historico`.
+Tabelas: `rascunhos` (JSONB para `perguntas`, `respostas`, `conversa` e `ficha`; `agente_origem_id` e `agente_versao_base` quando é uma edição), `agente_historico` (uma linha por versão do agente) e a coluna `agentes.instrucoes`. O roteiro entra no prompt do agente tanto no chat quanto nas automações.
 
 ### 6.5 Monitoramento
 O **escopo** é decidido pelo back-end a partir do perfil:
@@ -836,6 +847,11 @@ Horas e dias valem no fuso de Brasília.
   "ultima_execucao": { "id": "ae_07", "situacao": "concluida", "inicio": "2026-12-07T09:00:00-03:00", "conversa_id": "cv-81" },
   "pendencias": 0,
   "criada_por": "tela",
+  "envio": {
+    "sozinho": false, "liberar_texto_de_terceiros": false,
+    "resumo": "Na sua fila, para você enviar, por e-mail para p***@gmail.com",
+    "destinos": [{ "ferramenta": "enviar_email", "destino_exibido": "p***@gmail.com" }]
+  },
   "criada_em": "2026-11-23T15:10:00-03:00"
 }
 ```
@@ -847,6 +863,11 @@ Horas e dias valem no fuso de Brasília.
 - `ultima_execucao`: `null` se nunca rodou. `situacao` como em `ExecucaoAutomacao`.
 - `pendencias`: quantas execuções esperam resposta ou decisão da pessoa (inclui a da `ultima_execucao`, se for o caso).
 - `criada_por`: `"tela"` (formulário) ou `"chat"` (ferramenta `criar_automacao`, abaixo). Com `"chat"`, a lista escreve "Criada pelo chat" na linha de resumo e o detalhe mostra o selo.
+- `envio`: para onde o resultado vai, ou `null` (a automação só deixa o resultado numa conversa). Um único destino por automação na tela (a API aceita até 3).
+  `destinos[].ferramenta` é `"enviar_email"`, `"enviar_mensagem_slack"` ou `"enviar_aviso_telegram"`. `destino_exibido` é o que a tela mostra: o e-mail **sempre mascarado**
+  (a API nunca devolve o endereço inteiro, nem na lista, nem no detalhe). Em Slack e Telegram vem também `destino`, o apelido do canal ou chat, para o formulário marcar a escolha.
+  `sozinho: false` deixa cada envio na caixa "Aguardando você" para a pessoa conferir e enviar; `true` envia sem ninguém, só nas execuções da agenda e só para o destino fixado.
+  `liberar_texto_de_terceiros` só vale com `sozinho: true`. `resumo` é a frase pronta para a tela.
 - Custo, retorno e tempo economizado **não existem** na automação (`custo`, `retorno` e `minutos_economizados` saíram; o Monitoramento cuida de custo). O front não mostra nem envia nenhum dos três.
 
 #### Objeto `ExecucaoAutomacao`
@@ -870,9 +891,14 @@ Saída `200`: `Automacao[]` da pessoa logada, sem `execucoes`. A tela mostra na 
 {
   "nome": "Cobrança de segunda", "agente_id": "ag-cobranca",
   "instrucao": "Liste as faturas em atraso da minha carteira e some o valor devido.",
-  "frequencia": "semanal", "dias_semana": [0], "hora": "09:00"
+  "frequencia": "semanal", "dias_semana": [0], "hora": "09:00",
+  "envio": {
+    "sozinho": false, "liberar_texto_de_terceiros": false,
+    "destinos": [{ "ferramenta": "enviar_email", "destino": "voce@exemplo.example" }]
+  }
 }
 ```
+`envio` é opcional. No e-mail, `destino` é o endereço digitado; em Slack e Telegram, o `destino` de `GET /automacoes/destinos`. Dados do envio inválidos: `422`.
 Execução única: `"frequencia": "uma_vez", "dias_semana": [], "hora": "14:30", "data": "2026-12-15"`.
 Saída `201`: a `Automacao` criada (`ativa: true`, `criada_por: "tela"`). `ativa` também é aceito (padrão `true`).
 - Erros: `404` se a pessoa não vê o agente (ou ele não existe); `403` se vê, mas não pode executar; `422` com mensagem em português para nome vazio ou com mais de 80 caracteres, instrução vazia ou com mais de 1000, agenda inválida, limite de 10 ativas e **dado pessoal** na instrução (CPF, cartão, e-mail ou telefone; o código do lojista, como `M00001`, pode).
@@ -882,7 +908,8 @@ Saída `200`: a `Automacao` mais `execucoes: ExecucaoAutomacao[]`, as 20 última
 A tela de detalhe consulta esta rota a cada poucos segundos enquanto a `ultima_execucao` está `"rodando"`, até terminar.
 
 #### `PATCH /automacoes/{id}`
-Corpo parcial: só os campos que a pessoa mudou (`nome`, `agente_id`, `instrucao`, `frequencia`, `dias_semana`, `hora`, `data`, `ativa`). O front **não reenvia** o `agente_id` se ele não mudou, para não revalidar um agente que a pessoa já não pode usar.
+Corpo parcial: só os campos que a pessoa mudou (`nome`, `agente_id`, `instrucao`, `frequencia`, `dias_semana`, `hora`, `data`, `ativa`, `envio`).
+`envio: null` apaga o envio. Para trocar só o modo (fila ou sozinho) sem digitar o e-mail de novo, o front manda o destino do e-mail sem `destino` (`{"ferramenta": "enviar_email"}`): a API mantém o endereço guardado. O front **não reenvia** o `agente_id` se ele não mudou, para não revalidar um agente que a pessoa já não pode usar.
 `dias_semana: []` com `frequencia` diferente de `"semanal"` é válido. Saída `200`: a `Automacao` (sem `execucoes`; o front mantém o histórico que já tinha).
 - Reativar (`ativa: true`) zera `falhas_seguidas` e `motivo_pausa` e recalcula `proxima_execucao`. Pausar (`ativa: false`) grava `motivo_pausa: "manual"`.
 - Mudar o `agente_id` ou a `instrucao` vale a partir da próxima execução.
@@ -902,13 +929,32 @@ Funciona também com a automação pausada (serve para testar antes de ativar).
   "itens": [
     {
       "automacao_id": "au_02", "automacao_nome": "Multas de segunda", "execucao_id": "ae_11", "conversa_id": "cv-84",
-      "tipo": "pergunta", "desde": "2026-12-07T09:00:08-03:00"
+      "tipo": "pergunta", "desde": "2026-12-07T09:00:08-03:00", "confirmacao": null
     }
   ]
 }
 ```
 - `tipo`: `"pergunta"` (o agente precisa de uma informação) ou `"confirmacao"` (prévia esperando decisão). A ordem é da mais antiga para a mais nova. Sem prazo para nenhuma.
+- `confirmacao`: com `tipo: "confirmacao"`, o cartão da prévia (`Confirmacao`, §4.9) no estado de agora. A caixa "Aguardando você" de Automações o desenha ali mesmo, com Enviar e Cancelar
+  (`POST /conversas/{conversa_id}/confirmacoes/{id}`, a mesma rota do chat), sem abrir a conversa. Com `tipo: "pergunta"` vem `null`. O Painel continua mostrando só a linha.
+- O contador da barra lateral é laranja: é o aviso de que há algo esperando a pessoa.
 - A barra lateral consulta esta rota a cada minuto e a cada troca de tela para mostrar o contador no item Automações (9+ acima de nove). O Painel mostra as três primeiras.
+
+#### `GET /automacoes/destinos`
+```json
+{
+  "enviar_mensagem_slack": [{ "destino": "financeiro", "rotulo": "#financeiro" }],
+  "enviar_aviso_telegram": [{ "destino": "eu", "rotulo": "Meu chat" }, { "destino": "plantao", "rotulo": "plantao" }],
+  "prontidao": {
+    "enviar_email": { "pronto": false, "forma": "Conta da plataforma" },
+    "enviar_mensagem_slack": { "pronto": true },
+    "enviar_aviso_telegram": { "pronto": true }
+  }
+}
+```
+Os canais do Slack e os chats do Telegram que a plataforma libera, para o formulário oferecer como destino do envio. Nunca traz o código do canal nem o número do chat.
+`prontidao` diz se cada forma já funciona para a pessoa: e-mail (`forma` é a conta que ela escolheu em Conectores), Slack (conta ligada) e Telegram (chat vinculado). Com `pronto: false` o formulário mostra um aviso com o link para Conectores, sem impedir de salvar, porque sem a conta ligada a prévia nem é montada e a execução falha.
+`eu` (o próprio chat) só aparece para quem já vinculou o Telegram. Precisa ser declarada **antes** de `GET /automacoes/{id}`. `403` para perfil sem ferramentas. Em modo mock a rota não existe: o formulário trata a falha e esconde as listas.
 
 #### `GET /automacoes/sugestoes`
 Pedidos prontos para a pessoa começar, de 3 a 6, conforme a área do cargo e os agentes que ela executa. Não grava nada. Precisa ser declarada **antes** de `GET /automacoes/{id}`, senão `sugestoes` é lida como um id.

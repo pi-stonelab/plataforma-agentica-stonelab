@@ -17,7 +17,9 @@ from mock.regras import CAMPOS_NAO_RESTRITOS, CLASSIFICACAO_CAMPOS
 CONFIRMACAO = frozenset({"confirmacao_id", "expira_em", "aviso"})
 LIBERACOES_PERMITIDAS = {
     "enviar_email": CONFIRMACAO | {"assunto", "corpo", "id_mensagem", "endereco_digitado", "enviado_por", "rota"},
-    "criar_automacao": CONFIRMACAO,  # a prévia usa só campos que não são texto de lojista (nome, agente, quando)
+    # a prévia usa só campos que não são texto de lojista (nome, agente, quando) e o `envio`, frase montada pela plataforma
+    # com o destino que a pessoa digitou (o endereço inteiro é o que ela precisa conferir antes de criar)
+    "criar_automacao": CONFIRMACAO | {"envio"},
     "abrir_chamado_jira": CONFIRMACAO | {"projeto"},
     "comentar_chamado_jira": CONFIRMACAO,
     "atribuir_chamado_jira": CONFIRMACAO | {"responsavel_atual", "novo_responsavel"},

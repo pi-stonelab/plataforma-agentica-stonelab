@@ -33,6 +33,10 @@ SEGUNDOS_POR_TURNO = 300
 # Teto do prazo vindo do contexto (BAIXO-7 da auditoria C): acima disso (ex.: 1e308) volta ao padrão.
 # SEM FONTE: pouco mais de três vezes o padrão, escolhido para impedir um turno sem prazo na prática.
 SEGUNDOS_MAXIMOS_POR_TURNO = 1000
+# Teto de passos vindo do contexto. SEM FONTE: o dobro do limite da KAN-38, escolhido para impedir um turno sem fim na
+# prática. Só quem roda sem ninguém esperando a resposta (as automações) passa `contexto["max_passos"]`; o chat e o
+# terminal seguem em MAX_PASSOS. A repetição (MAX_REPETICOES) e o prazo do turno continuam valendo.
+PASSOS_MAXIMOS_POR_TURNO = 20
 
 NOME_EMPRESA = "Stone"
 AGENTE_ID = "agente_atendimento"
@@ -118,10 +122,11 @@ SISTEMA = SISTEMA.replace("{EMPRESA}", NOME_EMPRESA)
 # `LLMClient` do back-end e o `chamar_llm` do terminal) precisa passar isto como "stop" ao Ollama.
 PARADA_DO_MODELO = "Observação:"
 
-MENSAGEM_LIMITE_PASSOS = (
-    f"Não consegui concluir a consulta em {MAX_PASSOS} passos. "
+MODELO_MENSAGEM_LIMITE_PASSOS = (
+    "Não consegui concluir a consulta em {passos} passos. "
     "Tente reformular o pedido ou abra um chamado interno."
 )
+MENSAGEM_LIMITE_PASSOS = MODELO_MENSAGEM_LIMITE_PASSOS.format(passos=MAX_PASSOS)
 MENSAGEM_REPETICAO = (
     "Interrompi a consulta: repeti a mesma ferramenta com os mesmos dados "
     f"{MAX_REPETICOES} vezes seguidas. Tente reformular o pedido ou abra um chamado interno."
@@ -411,6 +416,14 @@ def _segundos_do_turno(contexto):
     return valor if dentro_do_limite else SEGUNDOS_POR_TURNO
 
 
+def _passos_do_turno(contexto):
+    """`contexto["max_passos"]` se for um inteiro de 1 até o teto; senão MAX_PASSOS (o limite da KAN-38)."""
+    valor = contexto.get("max_passos")
+    if isinstance(valor, bool) or not isinstance(valor, int):
+        return MAX_PASSOS
+    return valor if 1 <= valor <= PASSOS_MAXIMOS_POR_TURNO else MAX_PASSOS
+
+
 def _aceita_tempo_limite(chamar_modelo):
     """True se o `chamar_modelo` declara o parâmetro `tempo_limite` (em segundos)."""
     try:
@@ -457,7 +470,7 @@ def rodar_turno(
     prompt_sistema: str = SISTEMA,
     relogio: Callable[[], float] = time.monotonic,
 ) -> Turno:
-    """Roda um turno: até MAX_PASSOS chamadas ao modelo e devolve um `Turno`.
+    """Roda um turno: até MAX_PASSOS chamadas ao modelo (ou `contexto["max_passos"]`) e devolve um `Turno`.
 
     `chamar_modelo(prompt_sistema, prompt)` devolve o texto do modelo. O prompt de sistema (o
     protocolo LER/USAR/PERGUNTAR/FINAL) vai a cada chamada; assim qualquer cliente de modelo serve.
@@ -466,7 +479,7 @@ def rodar_turno(
     `historico`: pares (mensagem do funcionário, resposta do agente) dos turnos anteriores.
     `estado`: o `Turno.estado` do turno anterior, quando ele terminou em "pergunta"; sem ele
     (conversa nova) o agente precisa ler o índice e as ferramentas de novo.
-    `contexto`: pode trazer `execucao_id` (senão gera um), `agente_id` e `segundos_por_turno`.
+    `contexto`: pode trazer `execucao_id` (senão gera um), `agente_id`, `segundos_por_turno` e `max_passos`.
     `relogio` devolve segundos (monótonos); os testes injetam um relógio falso.
     O turno tem prazo total (SEGUNDOS_POR_TURNO): passou dele, termina em "limite" com motivo "tempo".
     Se o `chamar_modelo` declarar o parâmetro `tempo_limite`, recebe nele o tempo que sobra do turno
@@ -480,10 +493,11 @@ def rodar_turno(
     rodada = Rodada(atendimento, execucao_id, agente_id)
     prompt = montar_prompt(pergunta, historico, atendimento)
     prazo = relogio() + _segundos_do_turno(contexto)
+    passos = _passos_do_turno(contexto)
     informar_tempo = _aceita_tempo_limite(chamar_modelo)
     com_sistema = _aceita_prompt_de_sistema(chamar_modelo)
 
-    for passo in range(1, MAX_PASSOS + 1):
+    for passo in range(1, passos + 1):
         restante = prazo - relogio()
         if restante <= 0:
             return rodada.parar_por_tempo(passo)
@@ -520,7 +534,7 @@ def rodar_turno(
         registro = resposta[: encontro.end()] + (resto if acao == "FINAL" else primeira_linha)
         prompt += f"\n{registro}\nObservação: {obs}"
 
-    return rodada.terminar(MENSAGEM_LIMITE_PASSOS, "limite", "max_passos")
+    return rodada.terminar(MODELO_MENSAGEM_LIMITE_PASSOS.format(passos=passos), "limite", "max_passos")
 
 
 def agente(

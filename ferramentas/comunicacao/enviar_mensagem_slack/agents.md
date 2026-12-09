@@ -41,5 +41,8 @@ prévias demais esperando confirmação). Sem a conta conectada nem a prévia sa
   valendo.
 - LGPD: o texto passa pela máscara de texto livre antes da prévia, e é esse texto que sai; o destino é sempre um
   canal interno da lista.
+- Automações: o dono pode fixar um canal e deixar a mensagem sair sozinha (`ferramentas/envio_automatico.py`), com as
+  mesmas travas do e-mail: canal igual ao fixado, texto sem dado mascarado, sem leitura de terceiros na execução (a
+  menos que o dono libere) e uma mensagem por execução. O resto fica como prévia na fila.
 - Integração: `slack` (`integracoes/slack/README.md`). Situação: ativa; modo simulado em memória (sem conta, com o
   aviso em `fonte`).

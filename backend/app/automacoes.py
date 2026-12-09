@@ -9,7 +9,7 @@ import re
 import uuid
 from datetime import UTC, date, datetime, timedelta
 
-from ferramentas import catalogo, confirmacoes, mascara
+from ferramentas import catalogo, confirmacoes, envio_automatico, mascara
 from ferramentas.automacoes_da_plataforma import (
     LIMITE_DA_INSTRUCAO,
     LIMITE_DO_NOME,
@@ -61,6 +61,8 @@ MOTIVO_REINICIO = "reinicio"
 CRIADA_PELA_TELA = "tela"
 CRIADA_PELO_CHAT = "chat"
 
+ACAO_ENVIO_SOZINHO = "AUTOMACAO_ENVIO_SOZINHO"
+
 LIMITE_DE_ATIVAS = 10
 ATRASO_QUE_AINDA_RODA = timedelta(hours=24)  # a execução única que venceu com a API fora ainda roda até esse atraso
 FALHAS_PARA_PAUSAR = 3
@@ -78,6 +80,9 @@ MENSAGEM_INSTRUCAO_LONGA = f"A instrução pode ter até {LIMITE_DA_INSTRUCAO} c
 MENSAGEM_QUANDO_VAZIO = "Diga quando a automação deve rodar."
 MENSAGEM_QUANDO_LONGO = f"O quando pode ter até {LIMITE_DO_QUANDO} caracteres."
 MENSAGEM_LIMITE_DE_ATIVAS = f"Você já tem {LIMITE_DE_ATIVAS} automações ativas. Pause uma para ativar outra."
+MENSAGEM_ENVIO_SEM_DESTINO = "Escolha para onde enviar: um e-mail, um canal do Slack ou um chat do Telegram."
+MENSAGEM_DESTINO_REPETIDO = "Use um destino só para cada forma de envio."
+MENSAGEM_ENVIO_SEM_FORMA = "Diga para onde o envio vai: e-mail, Slack ou Telegram."
 
 # Vai depois do prompt do agente (o motor não muda): a execução é agendada e ninguém está olhando agora.
 AVISO_DE_AUTOMACAO = """Esta é uma execução agendada de uma automação: ninguém está olhando agora.
@@ -93,10 +98,10 @@ class AutomacaoInvalida(AutomacaoRecusada):
 
 # ---------------------------------------------------------------- validação
 def texto_sem_dado_pessoal(texto: str, limite: int, mensagem_vazia: str, mensagem_longa: str) -> str:
-    """O texto sem as pontas em branco. Vazio, longo ou com CPF, cartão, e-mail ou telefone: AutomacaoInvalida.
+    """O texto sem as pontas em branco e sem caractere de controle. Vazio, longo ou com CPF, cartão, e-mail ou telefone: AutomacaoInvalida.
 
     O código de lojista (`M00001`) passa: o catálogo confere a carteira a cada chamada."""
-    texto = texto.strip()
+    texto = mascara.sem_caracteres_de_controle(texto).strip()
     if not texto:
         raise AutomacaoInvalida(mensagem_vazia)
     if len(texto) > limite:
@@ -125,6 +130,73 @@ def validar_agenda(frequencia, dias_semana, hora, data=None) -> tuple[str, list[
         return frequencia, dias, hora, agenda.validar_data(frequencia, data)
     except ValueError as erro:
         raise AutomacaoInvalida(str(erro)) from None
+
+
+def validar_envio(envio: dict | None, atual: dict | None = None) -> dict | None:
+    """O envio da automação pronto para guardar (`{sozinho, liberar_texto_de_terceiros, destinos}`), ou None se ela não
+    fixa destino nenhum. Cada destino sai validado: e-mail bem formado, canal e chat da lista que a plataforma libera.
+
+    Um destino sem valor, de uma forma que a automação já tem (`atual`), mantém o que está guardado: a API nunca
+    devolve o endereço inteiro, então quem edita não o reenvia. Enviar sozinho sem destino é recusado."""
+    if not envio:
+        return None
+    guardados = {item["ferramenta"]: item["destino"] for item in (atual or {}).get("destinos") or ()}
+    destinos, formas = [], set()
+    for item in envio.get("destinos") or ():
+        ferramenta = item.get("ferramenta")
+        if ferramenta in formas:
+            raise AutomacaoInvalida(MENSAGEM_DESTINO_REPETIDO)
+        formas.add(ferramenta)
+        valor = item.get("destino") or guardados.get(ferramenta)
+        if not valor:
+            raise AutomacaoInvalida(MENSAGEM_ENVIO_SEM_DESTINO)
+        try:
+            destinos.append({"ferramenta": ferramenta, "destino": envio_automatico.validar_destino(ferramenta, valor)})
+        except envio_automatico.DestinoInvalido as erro:
+            raise AutomacaoInvalida(erro.mensagem) from None
+    sozinho = bool(envio.get("sozinho"))
+    if not destinos:
+        if sozinho:
+            raise AutomacaoInvalida(MENSAGEM_ENVIO_SEM_DESTINO)
+        return None
+    return {
+        "sozinho": sozinho,
+        "liberar_texto_de_terceiros": sozinho and bool(envio.get("liberar_texto_de_terceiros")),
+        "destinos": destinos,
+    }
+
+
+def envio_saida(envio: dict | None) -> dict | None:
+    """O envio como a API devolve: o e-mail sai mascarado e nenhum destino sai inteiro (LGPD)."""
+    if not envio:
+        return None
+    return {
+        "sozinho": envio["sozinho"],
+        "liberar_texto_de_terceiros": envio["liberar_texto_de_terceiros"],
+        "resumo": envio_automatico.descrever_envio(envio),
+        "destinos": [
+            {
+                "ferramenta": item["ferramenta"],
+                "destino_exibido": envio_automatico.destino_como_exibir(item["ferramenta"], item["destino"]),
+                # canal e chat vêm de uma lista da plataforma e o formulário precisa deles para marcar a escolha;
+                # o endereço de e-mail, que é dado de uma pessoa, nunca sai
+                **({} if item["ferramenta"] == envio_automatico.FERRAMENTA_EMAIL else {"destino": item["destino"]}),
+            }
+            for item in envio["destinos"]
+        ],
+    }
+
+
+def envio_da_automacao(automacao: models.Automacao) -> envio_automatico.EnvioDaExecucao | None:
+    """O que a rodada pode enviar: os destinos fixados e se saem sozinhos. None se a automação não fixa destino."""
+    envio = automacao.envio
+    if not envio:
+        return None
+    return envio_automatico.EnvioDaExecucao(
+        destinos={item["ferramenta"]: item["destino"] for item in envio["destinos"]},
+        sozinho=bool(envio["sozinho"]),
+        liberar_texto_de_terceiros=bool(envio["liberar_texto_de_terceiros"]),
+    )
 
 
 def exigir_horario_adiante(frequencia: str, instante: datetime) -> None:
@@ -184,6 +256,7 @@ def criar_automacao(
     dias_semana: list[int],
     hora: str,
     data: str | None = None,
+    envio: dict | None = None,
     ativa: bool = True,
     criada_por: str = CRIADA_PELA_TELA,
 ) -> models.Automacao:
@@ -193,6 +266,7 @@ def criar_automacao(
     nome = validar_nome(nome)
     instrucao = validar_instrucao(instrucao)
     frequencia, dias, hora, dia = validar_agenda(frequencia, dias_semana, hora, data)
+    envio = validar_envio(envio)
     exigir_agente_executavel(sessao, acesso, agente_id)
     if ativa:
         exigir_vaga(sessao, acesso.conta.id)
@@ -207,6 +281,7 @@ def criar_automacao(
         dias_semana=dias,
         hora=hora,
         data_unica=dia,
+        envio=envio,
         ativa=ativa,
         motivo_pausa=None if ativa else PAUSA_MANUAL,
         criada_por=criada_por,
@@ -298,10 +373,15 @@ def _rodar(sessao: Session, automacao: models.Automacao, execucao: models.Automa
         return NEGADA, MOTIVO_SEM_ACESSO
 
     conversa = _abrir_conversa(sessao, automacao, linha, execucao)
-    ferramentas_salvas, prompt_sistema = configuracao_do_agente(agente, linha.ferramentas or ())
+    ferramentas_salvas, prompt_sistema = configuracao_do_agente(
+        agente, linha.ferramentas or (), linha.instrucoes, linha.objetivo
+    )
     uso = UsoDoTurno(acesso.conta.id, conversa.id, execucao.execucao_id)
+    envio = envio_da_automacao(automacao)
+    if envio is not None and execucao.origem != ORIGEM_AGENDA:
+        envio.sozinho = False  # "rodar agora" é teste: a prévia fica na fila para o dono ver o que sairia
     try:
-        with confirmacoes.com_origem(ORIGEM_DA_CONVERSA):
+        with confirmacoes.com_origem(ORIGEM_DA_CONVERSA), envio_automatico.com_envio(envio):
             turno = executar_agente(
                 agentes.plataforma,
                 acesso.pessoa,
@@ -310,19 +390,34 @@ def _rodar(sessao: Session, automacao: models.Automacao, execucao: models.Automa
                 pergunta=automacao.instrucao,
                 usuario_ferramentas=acesso.ferramentas,
                 ferramentas_do_agente=catalogo.ferramentas_para_automacao(ferramentas_salvas),
-                prompt_sistema=f"{prompt_sistema}\n\n{AVISO_DE_AUTOMACAO}",
+                prompt_sistema="\n\n".join(
+                    filter(None, (prompt_sistema, AVISO_DE_AUTOMACAO, envio_automatico.instrucao_para_o_agente(envio)))
+                ),
                 chamar_modelo=llm.como_chamar_modelo(ao_responder=uso.registrar),
                 historico=(),
                 estado=None,
                 segundos_por_turno=configuracao.turno_segundos,
+                max_passos=configuracao.automacoes_max_passos,
             )
     except AcessoNegado:  # perdeu o acesso entre a conferência e o turno
         return NEGADA, MOTIVO_SEM_ACESSO
 
+    enviados = []
+    if envio is not None and turno.tipo == "final":
+        enviados = envio_automatico.enviar_sozinhas(
+            envio,
+            execucao.execucao_id,
+            acesso.ferramentas,
+            antes_de_enviar=lambda ferramenta: registrar_ciclo(
+                ACAO_ENVIO_SOZINHO, acesso.conta.id, automacao.id, execucao.execucao_id
+            ),
+        )
     confirmacao = None
     if turno.tipo != "limite":
         confirmacao = confirmacoes.confirmacao_da_execucao(execucao.execucao_id, acesso.ferramentas)
     resposta = mensagem_do_agente(conversa.id, 1, turno, uso.uso, execucao.execucao_id, confirmacao)
+    if enviados:  # o texto do modelo diz "aguardando"; a plataforma conta o que de fato aconteceu
+        resposta.texto = f"{resposta.texto}\n\n{_texto_dos_envios(enviados)}"
     sessao.add(resposta)
     conversa.estado = turno.estado if turno.tipo == "pergunta" else None
     conversa.atualizada_em = resposta.criada_em
@@ -352,6 +447,15 @@ def _abrir_conversa(
     execucao.conversa_id = conversa.id
     sessao.commit()
     return conversa
+
+
+def _texto_dos_envios(enviados: list[envio_automatico.EnvioFeito]) -> str:
+    """O que a plataforma enviou sozinha nesta rodada, uma linha por envio, sem o texto enviado."""
+    linhas = []
+    for envio in enviados:
+        onde = f"{envio_automatico.NOMES[envio.ferramenta]} para {envio.destino}"
+        linhas.append(f"Enviado sozinho ({onde}): {envio.mensagem}" if envio.saiu else f"Não saiu ({onde}): {envio.mensagem}")
+    return "\n".join(linhas)
 
 
 def _situacao_do_turno(turno, confirmacao: dict | None, uso: UsoDoTurno) -> tuple[str, str | None]:
@@ -425,11 +529,20 @@ def encerrar_execucoes_interrompidas(sessao: Session) -> int:
 
 
 # ---------------------------------------------------------------- retomada e pendências
+def cartao_pendente(mensagens: list[models.Mensagem], usuario) -> dict | None:
+    """A prévia mais recente da conversa que ainda espera a pessoa, no estado de agora (`Confirmacao`, §4.9), ou None."""
+    for mensagem in reversed(mensagens):
+        if mensagem.autor == "agente" and mensagem.confirmacao:
+            atual = confirmacoes.confirmacao_para_interface(mensagem.confirmacao.get("id"), usuario)
+            if atual is not None:
+                return atual
+    return None
+
+
 def _o_que_espera(mensagens: list[models.Mensagem], usuario) -> str | None:
     """`confirmacao` se a conversa tem prévia ainda na fila, `pergunta` se a última fala do agente é uma pergunta,
     ou None se nada espera a pessoa."""
-    cartoes = (m.confirmacao for m in mensagens if m.autor == "agente" and m.confirmacao)
-    if any(confirmacoes.confirmacao_para_interface(cartao.get("id"), usuario) is not None for cartao in cartoes):
+    if cartao_pendente(mensagens, usuario) is not None:
         return TIPO_CONFIRMACAO
     ultima = mensagens[-1] if mensagens else None
     if ultima is not None and ultima.autor == "agente" and ultima.tipo == "pergunta":
@@ -478,7 +591,8 @@ def pendencias_do_dono(sessao: Session, dono_id: str, usuario) -> list[dict]:
     itens = []
     perdidas = False
     for execucao, nome, conversa in linhas:
-        tipo = _o_que_espera(mensagens_da_conversa(sessao, conversa.id), usuario)
+        mensagens = mensagens_da_conversa(sessao, conversa.id)
+        tipo = _o_que_espera(mensagens, usuario)
         if tipo is None:
             execucao.situacao = CONCLUIDA
             execucao.motivo = MOTIVO_PREVIA_PERDIDA
@@ -492,6 +606,7 @@ def pendencias_do_dono(sessao: Session, dono_id: str, usuario) -> list[dict]:
                 "execucao_id": execucao.id,
                 "conversa_id": conversa.id,
                 "tipo": tipo,
+                "confirmacao": cartao_pendente(mensagens, usuario) if tipo == TIPO_CONFIRMACAO else None,
                 "desde": conversa.atualizada_em,
             }
         )

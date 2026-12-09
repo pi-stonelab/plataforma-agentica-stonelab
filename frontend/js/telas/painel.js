@@ -175,6 +175,9 @@ function cartaoAgente(a, ir) {
     h("div", { class: "rodape" },
       h("span", { class: "texto-3", title: a.ferramentas.join(", ") }, icone("ferramenta"), ` ${usaveis} ${usaveis === 1 ? "ferramenta" : "ferramentas"} · dono: ${a.dono.nome}`),
       h("span", { class: "espaco" }),
+      a.ativo && a.acoes.includes("EDITAR")
+        ? h("button", { class: "botao fantasma pequeno", type: "button", onclick: () => ir(`criar/agente/${a.id}`) }, icone("editar"), "Editar")
+        : null,
       podeExecutar
         ? h("button", { class: "botao primario pequeno", type: "button", onclick: () => ir(`chat/novo/${a.id}`) }, "Conversar")
         : h("span", { class: "texto-3" }, "Só consulta"),

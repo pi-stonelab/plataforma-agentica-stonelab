@@ -9,6 +9,7 @@ from ferramentas import catalogo, confirmacoes, diretorio, governanca
 from sqlalchemy import select
 
 from app import automacoes, models, orquestrador
+from app.config import configuracao
 from app.db import SessaoLocal
 from app.registro import gravar_execucao
 
@@ -122,6 +123,24 @@ def test_excecao_inesperada_vira_falha_sem_conteudo_no_log(banco, modelo_roteiri
     assert (execucao.situacao, execucao.motivo) == (automacoes.FALHOU, "erro_interno")
     assert "RuntimeError" in caplog.text
     assert "não pode ir para o log" not in caplog.text
+
+
+def test_a_automacao_roda_com_o_limite_de_passos_proprio(banco, modelo_roteirizado, monkeypatch):
+    automacao_id = inserir_automacao()
+    monkeypatch.setattr(configuracao, "automacoes_max_passos", 15)
+    contextos = []
+    original = orquestrador.rodar_turno
+
+    def espiar(*args, **kwargs):
+        contextos.append(kwargs["contexto"])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(orquestrador, "rodar_turno", espiar)
+    modelo_roteirizado.roteiro(*final("Pronto."))
+
+    rodar(modelo_roteirizado, automacao_id)
+
+    assert contextos[0]["max_passos"] == 15
 
 
 def test_diretorio_fora_do_ar_e_falha_e_nao_perda_de_acesso(banco, modelo_roteirizado, monkeypatch):

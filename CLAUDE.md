@@ -60,12 +60,33 @@ Uma automação é um agente que roda sozinho numa agenda (diária, dias úteis,
 Cada execução vira uma conversa com `origem = "automacao"`. Como ninguém acompanha, o dono é conferido de novo a cada execução, escrita direta fica de fora
 (`catalogo.ferramentas_para_automacao`) e escrita em duas fases só gera a prévia, que espera sem prazo até a pessoa decidir. Três falhas seguidas ou
 perda de acesso pausam a automação. Rotas em `backend/app/rotas/automacoes.py` (formato em `frontend/CONTRATO_API.md`, 6.7) e desenho em
-`docs/automacoes-desenho.md`. O agendador roda dentro do processo da API (`AUTOMACOES_LIGADAS`, `AUTOMACOES_INTERVALO_SEGUNDOS`), por isso mantenha um único
+`docs/automacoes-desenho.md`. O agendador roda dentro do processo da API (`AUTOMACOES_LIGADAS`, `AUTOMACOES_INTERVALO_SEGUNDOS`; `AUTOMACOES_MAX_PASSOS` dá os passos de cada turno, 15 por padrão e
+até 20, enquanto o chat segue em 10), por isso mantenha um único
 processo do uvicorn. As prévias de automação só sobrevivem a um reinício com `CHAVE_CREDENCIAIS`. Sem aviso por conectores: o alerta fica dentro da plataforma.
 A pessoa também cria uma automação conversando: a ferramenta `criar_automacao` (escrita em duas fases, em todo agente; uma automação nunca a recebe)
 e a tela `POST /automacoes` usam o mesmo serviço, `automacoes.criar_automacao`. A confirmação devolve `automacao_id` e o histórico da conversa o
 guarda por mensagem. `GET /automacoes/sugestoes` traz de 3 a 6 pedidos prontos da área do cargo e `criada_por` diz se veio da `tela` ou do `chat`.
 Não há custo, projeção nem retorno por automação (o custo simulado fica em `uso_modelo`, do Monitoramento).
+Uma automação pode mandar o resultado por e-mail, Slack ou Telegram (`automacoes.envio`, regras em `ferramentas/envio_automatico.py`). O dono fixa o destino ao criar
+(endereço digitado, canal ou chat da lista de `GET /automacoes/destinos`) e escolhe: deixar na fila, com o cartão na caixa "Aguardando você" e o contador laranja na barra lateral
+para conferir e clicar em Enviar, ou enviar sozinho. O agente nunca vê o endereço: usa um marcador e a plataforma troca pelo endereço fixado na hora de montar a prévia. No envio
+sozinho valem as travas: só a execução da agenda envia ("Rodar agora" sempre deixa na fila), no máximo uma mensagem por ferramenta por execução, só para o destino fixado, texto com dado
+mascarado (e, no e-mail, código de lojista) fica na fila, e se o agente leu conteúdo de terceiros na execução (Gmail, Slack, Drive...) o envio também fica, a menos que o dono
+marque `liberar_texto_de_terceiros`. O evento `AUTOMACAO_ENVIO_SOZINHO` é gravado na auditoria antes de cada envio e, se a gravação falhar, nada sai.
+
+## Criação de agentes
+A pessoa descreve o problema e a plataforma devolve o agente pronto: nome, objetivo, um roteiro em linguagem comum (`instrucoes`, o "workflow" editável) e as ferramentas, cada uma com o motivo de ter entrado.
+Quatro passos na tela (`#/criar`; na proposta o roteiro aparece como cartões de passo que se editam, sobem, descem e somem, e `frontend/js/roteiro.js` converte de e para o texto numerado que o back-end guarda): descrever, proposta, testar de verdade e publicar (só eu ou todos os funcionários, com o risco em palavras e o custo estimado). As regras estão em `backend/app/criacao_de_agentes.py`
+e as rotas em `backend/app/rotas/rascunhos.py` (formato em `frontend/CONTRATO_API.md`, 6.4). Os ajustes são uma conversa ("Ajustar conversando"): cada troca fica em `rascunhos.conversa` (as últimas 20 mensagens), o modelo recebe as 6 mais recentes e um pedido vago ("ficou ruim") não muda a ficha, a plataforma pergunta o que melhorar.
+Um agente publicado também se edita: `POST /agentes/{id}/edicao` abre um rascunho com a ficha dele (`rascunhos.agente_origem_id`, `agente_versao_base`) e `POST /rascunhos/{id}/salvar` grava a versão nova em `agente_historico`, com `EDITAR` conferido por `autorizar` e a versão de partida checada (outra edição no meio dá 409). As duas rotas ficam em `rotas/rascunhos.py` e a tela usa o mesmo fluxo da criação (`#/criar/agente/<id>`).
+Quem escreve a proposta é o modelo (uma chamada de 60 s, uso em `uso_modelo`); sem ele, as regras do catálogo em
+`agentes/criacao/proposta.py` escrevem uma proposta mais simples, no mesmo formato. Pontos que não mudam:
+- O roteiro **nunca dá permissão**. O catálogo confere o cargo de quem usa o agente a cada chamada, e `agentes/criacao/prompt.py` repete as regras da plataforma depois do bloco do criador, sem deixar o texto dele fechar a marca.
+- Todo texto da pessoa passa pela checagem de dado pessoal (CPF, cartão, e-mail, telefone dão 422). O código de lojista (`M00001`) pode.
+- O teste (`POST /rascunhos/{id}/simulacao`) só roda leitura e cálculo (`catalogo.ferramentas_para_simulacao`), grava o evento `SIMULAR` e o registro de cada ferramenta, e falha fechado se o registro não grava.
+- Abrir o agente para todos exige ter testado a ficha de agora: qualquer mudança nela zera `testado`.
+- O agente nasce por `Plataforma.registrar` (evento `CRIAR`), com o mesmo prompt no chat e nas automações (`orquestrador.prompt_do_agente`). O agente da demo, sem `instrucoes`, segue com o prompt de antes.
+- Mudou tabela: apague o banco e rode o seed (`agentes.instrucoes`, `agente_historico` e `rascunhos` são novos).
 
 ## Modelo de acesso: duas camadas
 Perfil do usuário **vem do token JWT + banco**, nunca do corpo da requisição nem do prompt.
@@ -137,8 +158,10 @@ Decisões tomadas:
 | Tabela | Conteúdo |
 | --- | --- |
 | `usuarios` | id, nome, email, senha_hash, perfil (AdminGlobal/Supervisor/Colaborador/GestorDeAcessos), area, areas_extras (JSONB), carteira (JSONB) |
-| `agentes` | id, nome, objetivo, area (vazia no agente geral), dono_id, visibilidade (privado/convidados/publico), ferramentas (JSONB, só os nomes), ativo |
+| `agentes` | id, nome, objetivo, instrucoes (o roteiro de quem criou, texto comum), area (vazia no agente geral), dono_id, visibilidade (privado/convidados/publico), ferramentas (JSONB, só os nomes), ativo |
 | `agente_convidados` | agente, usuario |
+| `agente_historico` | agente, versao, autor, motivo, nome, objetivo, instrucoes, ferramentas (uma linha por versão; a versão 1 nasce na criação) |
+| `rascunhos` | id, dono, etapa (proposta/aprovado), descricao, perguntas, respostas, ficha (JSONB com nomes e textos), mensagem, testado, agente_id |
 | `auditoria` | quando, id_usuario, acao, alvo, permitido, execucao_id (eventos da `Plataforma`; só o id, nunca o nome) |
 | `conversas` | id, usuario, agente, criada_em |
 | `mensagens` | conversa, autor (usuario/agente), texto, tipo (final/pergunta), trajetoria (JSONB), criada_em |
@@ -148,7 +171,7 @@ Decisões tomadas:
 
 Nota: cargo e carteiras do funcionário vêm do diretório do mock (`buscar_funcionario`). Se `usuarios` guardar cópia, as duas fontes podem divergir. Decidir com Isabel (SEM FONTE). Nome e e-mail reais de colega só se forem necessários (LGPD, mínimo de dados).
 
-Sprint 3: `agente_historico`, `eventos_erro`, limite de gasto.
+Sprint 3: `eventos_erro`, limite de gasto, e editar um agente que já existe (nova linha em `agente_historico`).
 
 ## Interface (`frontend/`)
 HTML/CSS/JS sem build, com modo mock que já simula todas as rotas. **O contrato das rotas que a interface chama está em `frontend/CONTRATO_API.md`** (formatos de entrada/saída, erros, Sprint 2 x 3). Mudou um formato no back-end → atualizar o contrato e `frontend/js/api.js` no mesmo PR.
@@ -238,7 +261,8 @@ backend/
     interpretar_automacao.py  # frase em linguagem natural vira sugestão de automação
     confirmacoes_banco.py     # depósito cifrado das prévias de automação
     mensagens.py, agentes_do_pedido.py  # partes de conversas.py usadas também pelas automações
-    rotas/           # auth, agentes, conversas, conectores, automacoes, ferramentas, auditoria, saude
+    criacao_de_agentes.py     # regras da criação guiada: proposta, ajuste, teste, publicação (sem HTTP)
+    rotas/           # auth, agentes, conversas, conectores, automacoes, rascunhos, ferramentas, auditoria, saude
   tests/
   requirements.txt
   Dockerfile

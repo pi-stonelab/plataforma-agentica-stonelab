@@ -10,7 +10,7 @@ Ficou fora, por decisão do Pedro: aviso pelos conectores (Telegram, Slack e e-m
 
 - O dono é lido de novo a cada execução (`montar_acesso`). Funcionário desligado ou afastado, perfil fora da lista ou agente que ele não executa mais: a execução fica `negada`, a automação é pausada com `motivo_pausa = "sem_acesso"` e as prévias pendentes dela são descartadas.
 - O acesso ao agente é conferido por `executar_agente` (`@exige_permissao(Acao.EXECUTAR)`), numa `Plataforma` nova a cada execução, como no chat.
-- Sem ninguém olhando, escrita direta não roda. `catalogo.ferramentas_para_automacao` tira da lista as ferramentas de escrita que agem na hora. As de escrita em duas fases ficam, porque só geram a prévia. Leitura e cálculo ficam.
+- Sem ninguém olhando, escrita direta não roda. `catalogo.ferramentas_para_automacao` tira da lista as ferramentas de escrita que agem na hora. As de escrita em duas fases ficam, porque só geram a prévia. Leitura e cálculo ficam. A única exceção é o envio sozinho (seção "Envio do resultado"), que confirma a prévia em nome do dono dentro de travas fixas.
 - Cada execução tem um `execucao_id` próprio, que vai ao evento de acesso, ao contexto das ferramentas, ao registro de chamadas, ao `uso_modelo` e à linha de `automacao_execucoes`.
 - A instrução vai ao agente como a pergunta do turno. Ela não pode trazer CPF, cartão, e-mail nem telefone: a detecção é a de `ferramentas/mascara.py` (`contem_dado_pessoal`) e a resposta é 422 com mensagem fixa, que não repete o dado. O código de lojista (`M00001`) é permitido, porque o catálogo confere a carteira a cada chamada. O mesmo vale para o nome e para a frase da criação.
 - Os logs levam só ids e situação. Nunca a instrução nem a resposta.
@@ -31,7 +31,7 @@ Na subida, o que ficou "rodando" de uma API que caiu vira `falhou` com `motivo =
 - prévia pendente ou pergunta do agente: `aguardando_voce`;
 - resposta que começa com "SEM NOVIDADES": `sem_novidades`;
 - outra resposta final: `concluida`;
-- turno que bateu no limite (passos, repetição, tempo ou modelo fora do ar): `falhou`, com o motivo do turno;
+- turno que bateu no limite (passos, repetição, tempo ou modelo fora do ar): `falhou`, com o motivo do turno. O limite de passos da automação é `AUTOMACOES_MAX_PASSOS` (15 por padrão, até 20, passado ao motor em `contexto["max_passos"]`); o chat não passa nada e segue em 10 (KAN-38). Com 10, uma rodada real com o Qwen parou em `max_passos`;
 - dono sem acesso: `negada`;
 - erro inesperado: `falhou` com `motivo = "erro_interno"`. Diretório de funcionários fora do ar (`diretorio_indisponivel`) e uso do modelo que não pôde ser gravado (`registro_de_uso`) também são falhas.
 
@@ -46,6 +46,21 @@ As execuções seguem rodando mesmo com pendência aberta. `GET /automacoes/pend
 A prévia montada por uma automação não expira (`expira_em` sai `null` e a tela mostra "Sem prazo para decidir"), tem limite próprio de 50 por pessoa e é guardada na tabela `confirmacoes_pendentes`, cifrada com a `CHAVE_CREDENCIAIS`, para sobreviver a um reinício (`app/confirmacoes_banco.py`). Sem a chave ela fica só em memória e some se a API reiniciar. Nesse caso a execução fecha como `concluida` com `motivo = "previa_perdida"` na próxima leitura das pendências. A linha sai do banco quando a prévia é confirmada, cancelada ou descartada. A prévia do chat continua só em memória e vale 15 minutos.
 
 A prévia é descartada quando a automação é apagada ou quando o dono perde o acesso. O cartão passa a "cancelada" e o conteúdo é apagado.
+
+## Envio do resultado
+
+`automacoes.envio` guarda para onde o resultado vai: uma ferramenta (`enviar_email`, `enviar_mensagem_slack` ou `enviar_aviso_telegram`), o destino fixado pelo dono e o modo. O endereço de e-mail fica só no banco, e a API devolve `p***@dominio`. O modelo recebe, no prompt de sistema, a instrução de usar a ferramenta com o marcador `DESTINATARIO_DA_AUTOMACAO` no lugar do endereço; `montar` troca pelo endereço fixado e esconde o campo da prévia que o modelo veria. Qualquer outro destino que o modelo tente usar é recusado.
+
+Dois modos. Na fila (padrão), a prévia fica na caixa "Aguardando você", com o cartão inteiro ali e o contador laranja na barra lateral; o dono confere e clica em Enviar. Sozinho, depois do turno `enviar_sozinhas` confirma em nome do dono a prévia que a própria execução gerou, se passar em todas as travas:
+
+- só a execução da agenda envia; "Rodar agora" sempre deixa na fila, porque é quando a pessoa está olhando e quer ver o que sairia;
+- o destino da prévia é exatamente o fixado, e cada ferramenta envia no máximo uma mensagem por execução;
+- texto com dado mascarado (no e-mail, também código de lojista) fica na fila;
+- se o agente leu conteúdo de terceiros desde o início da execução (`leitura_de_terceiros.leu_desde`), o envio fica na fila, a menos que o dono tenha marcado `liberar_texto_de_terceiros` nessa automação;
+- os limites de envio por pessoa (5 e-mails em 10 minutos, 20 por dia) continuam valendo;
+- a auditoria grava `AUTOMACAO_ENVIO_SOZINHO` antes de cada envio. Se a gravação falhar, a mensagem não sai.
+
+O texto que o agente escreve na conversa ganha, no fim, uma nota da plataforma dizendo o que saiu sozinho e o que ficou na fila. Os logs levam só ids.
 
 ## Execução única (`uma_vez`)
 

@@ -65,8 +65,15 @@ export function telaListaDeAutomacoes({ ir, consulta, atualizarSelo }) {
   // ---------- dados ----------
   async function recarregarPendencias() {
     estado.pendencias = await api.pendenciasAutomacoes().catch(() => null);
+    estado.automacoes = await api.automacoes().catch(() => estado.automacoes);
     atualizarSelo();
     desenhar();
+  }
+
+  /** A prévia foi enviada ou descartada na própria caixa: mostra o resultado e, um instante depois, tira o item da fila. */
+  function aoDecidirPrevia(resposta, _cartao, aprovou) {
+    mostrarAviso("ok", aprovou ? resposta.resposta : "Prévia descartada. Nada foi enviado.");
+    setTimeout(recarregarPendencias, 1200);
   }
 
   /** Uma automação que está rodando é consultada até terminar; então a linha e a caixa "Aguardando você" se atualizam. */
@@ -136,7 +143,7 @@ export function telaListaDeAutomacoes({ ir, consulta, atualizarSelo }) {
         h("h2", { id: "titulo-aguardando" }, `Aguardando você (${total})`),
         h("span", { class: "dica" }, "Sem prazo. As próximas execuções seguem normalmente."),
       ),
-      listaPendencias(itens),
+      listaPendencias(itens, { aoDecidir: aoDecidirPrevia }),
     );
   }
 

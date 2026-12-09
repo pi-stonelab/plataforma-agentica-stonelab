@@ -145,12 +145,13 @@ def test_perfis_sem_ferramentas_recebem_403_generico_em_todas_as_rotas(ambiente,
         ambiente.cliente.post("/automacoes", json=corpo_da_automacao(), headers=entrada),
         ambiente.cliente.get("/automacoes/pendencias", headers=entrada),
         ambiente.cliente.post("/automacoes/interpretar", json={"frase": "todo dia"}, headers=entrada),
+        ambiente.cliente.get("/automacoes/destinos", headers=entrada),
         ambiente.cliente.get(f"/automacoes/{automacao['id']}", headers=entrada),
         ambiente.cliente.patch(f"/automacoes/{automacao['id']}", json={"nome": "X"}, headers=entrada),
         ambiente.cliente.delete(f"/automacoes/{automacao['id']}", headers=entrada),
         ambiente.cliente.post(f"/automacoes/{automacao['id']}/rodar", headers=entrada),
     )
-    assert [c.status_code for c in chamadas] == [403] * 8
+    assert [c.status_code for c in chamadas] == [403] * 9
     assert {c.json()["detail"] for c in chamadas} == {"Acesso negado."}
 
 
@@ -453,7 +454,9 @@ def test_pendencias_listam_pergunta_e_confirmacao_da_mais_antiga_para_a_mais_nov
         "confirmacao",
         execucao_da_previa["conversa_id"],
     )
-    assert {"automacao_id", "automacao_nome", "execucao_id", "conversa_id", "tipo", "desde"} == set(primeiro)
+    assert {"automacao_id", "automacao_nome", "execucao_id", "conversa_id", "tipo", "confirmacao", "desde"} == set(primeiro)
+    assert primeiro["confirmacao"] is None
+    assert segundo["confirmacao"]["situacao"] == "pendente"
     assert primeiro["desde"].endswith("-03:00") and primeiro["desde"] <= segundo["desde"]
     assert ver(ambiente, com_previa["id"])["pendencias"] == 1
     assert pendencias(ambiente, OUTRA_PESSOA) == {"total": 0, "itens": []}

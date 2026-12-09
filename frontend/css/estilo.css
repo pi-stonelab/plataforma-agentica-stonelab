@@ -28,6 +28,8 @@
   --erro-fundo: #fde8e6;
   --info: #1f5f8b;
   --info-fundo: #e5f0f8;
+  --pendente: #c85a08;
+  --pendente-texto: #ffffff;
 
   --barra-fundo: #00461f;
   --barra-texto: #d9efdc;
@@ -67,6 +69,8 @@
     --erro-fundo: #3d1714;
     --info: #8cc4ef;
     --info-fundo: #142d40;
+    --pendente: #f08a3c;
+    --pendente-texto: #2a1500;
     --barra-fundo: #062a14;
     --grafico-barra: #4fd062;
     --grafico-grade: #22362a;
@@ -170,6 +174,7 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .botao:disabled { opacity: 0.55; cursor: not-allowed; }
 
 .campo { display: flex; flex-direction: column; gap: 6px; }
+.campo[hidden] { display: none; }
 .campo label { font-weight: 600; font-size: 0.88rem; }
 .entrada, textarea.entrada, select.entrada {
   width: 100%; border: 1px solid var(--borda-forte); border-radius: 10px;
@@ -467,7 +472,7 @@ table.tabela { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
 /* ---------- Automações ---------- */
 .contador-nav {
   position: relative; margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px;
-  display: inline-grid; place-items: center; background: var(--marca); color: var(--marca-escura);
+  display: inline-grid; place-items: center; background: var(--pendente); color: var(--pendente-texto);
   font-size: 0.72rem; font-weight: 800; line-height: 1;
 }
 .contador-nav[hidden] { display: none; }
@@ -526,6 +531,12 @@ table.tabela { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
 .pendencia:first-child { padding-top: 0; border-top: 0; }
 .pendencia:last-child { padding-bottom: 0; }
 .pendencia .textos { flex: 1; min-width: 0; }
+.resumo-envio { font-weight: 600; margin: 0 0 4px; }
+.bloco-envio .campo { margin-top: 12px; }
+.ajuda-envio { margin: 8px 0 0; }
+.pendencia.com-cartao { align-items: flex-start; }
+.pendencia.com-cartao .cartao-confirmacao { margin-top: 10px; }
+.pendencia.com-cartao .ponto-pendencia { margin-top: 2px; }
 .ponto-pendencia { width: 32px; height: 32px; flex: none; display: grid; place-items: center; border-radius: 10px; background: var(--aviso-fundo); color: var(--aviso); }
 .alerta-automacao { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: var(--raio-p); background: var(--erro-fundo); color: var(--erro); font-size: 0.92rem; }
 .alerta-automacao .texto-faixa { flex: 1; }

@@ -8,7 +8,7 @@ import { esperar } from "../util.js";
 import { USUARIOS, AGENTES, AGENTE_GERAL, DONO_DA_PLATAFORMA, SENHA_DEMO, LIMITE_MES, GASTO_INICIAL, ALERTAS_INICIAIS, PRECO_POR_1K_TOKENS, CLIENTE_COM_FALHA } from "./dados.js";
 import { pode, acoesPermitidas, relacao, usuarioCamada2, catalogoPara } from "./permissoes.js";
 import { turno, confirmar } from "./motor.js";
-import { novoRascunho, aplicarRespostas, aplicarAjuste, editarFicha } from "./onboarding.js";
+import { novoRascunho, aplicarRespostas, aplicarAjuste, editarFicha, rascunhoDeEdicao, mudancasDaEdicao } from "./onboarding.js";
 import * as conectores from "./conectores.js";
 import { criarAutomacoesMock } from "./automacoes.js";
 
@@ -495,10 +495,29 @@ function buscarRascunho(id, usuario) {
   return r;
 }
 const rascunhoParaApi = (r) => {
-  const { usuario: _usuario, ...resto } = r;
-  return resto;
+  const { agente_origem: origem, versao_base: _versaoBase, usuario: _usuario, ...resto } = r;
+  return { ...resto, edicao_de: origem ? edicaoDe(r) : null };
 };
+/** Os agentes de exemplo não trazem `visibilidade`: sem ela, valem os convidados (como em `mock/permissoes.js`). */
+const visibilidadeDe = (agente) => agente.visibilidade ?? (agente.convidados?.length ? "convidados" : "privado");
+
+/** De qual agente é a edição e o que a mudança alcança (só as automações da própria pessoa são contadas). */
+function edicaoDe(r) {
+  const agente = db.agentes.find((a) => a.id === r.agente_origem);
+  if (!agente) return null;
+  const automacoesSuas = (db.automacoes ?? []).filter((a) => a.usuario === r.usuario && a.agente_id === agente.id && a.ativa).length;
+  return {
+    agente_id: agente.id, nome: agente.nome, visibilidade: visibilidadeDe(agente), versao: r.versao_base ?? 0,
+    automacoes_suas: automacoesSuas, mudancas: mudancasDaEdicao(agente, r.ficha),
+  };
+}
+function exigirAberto(r) {
+  if (r.etapa === "aprovado") throw new ErroApi(409, r.agente_origem ? "Esta edição já foi salva." : "Este rascunho já virou um agente.");
+}
 function trocarRascunho(antigo, novo) {
+  // Mudou a ficha: o teste que valia para a anterior deixa de valer.
+  const mudou = JSON.stringify(antigo.ficha) !== JSON.stringify(novo.ficha);
+  novo = { ...novo, testado: mudou ? false : antigo.testado };
   db.rascunhos[db.rascunhos.indexOf(antigo)] = novo;
   salvar();
   return rascunhoParaApi(novo);
@@ -508,7 +527,7 @@ rota("POST", "/rascunhos", ({ usuario, corpo }) => {
   if (usuario.perfil === "GestorDeAcessos") throw new ErroApi(403, "Seu perfil não cria agentes.");
   const descricao = String(corpo?.descricao || "").trim();
   if (descricao.length < 15) throw new ErroApi(422, "Descreva o problema com um pouco mais de detalhe (pelo menos 15 caracteres).", "validacao");
-  const r = { id: novoId("rs"), usuario: usuario.id, criado_em: agora(), ...novoRascunho(descricao, usuario) };
+  const r = { id: novoId("rs"), usuario: usuario.id, criado_em: agora(), ...novoRascunho(descricao, usuario, usuarioCamada2(usuario)) };
   db.rascunhos.push(r);
   salvar();
   return rascunhoParaApi(r);
@@ -518,36 +537,42 @@ rota("GET", "/rascunhos/:id", ({ usuario, p }) => rascunhoParaApi(buscarRascunho
 
 rota("POST", "/rascunhos/:id/respostas", ({ usuario, p, corpo }) => {
   const r = buscarRascunho(p.id, usuario);
+  exigirAberto(r);
   return trocarRascunho(r, aplicarRespostas(r, corpo?.respostas || {}, usuarioCamada2(usuario)));
 });
 
 rota("POST", "/rascunhos/:id/ajustes", ({ usuario, p, corpo }) => {
   const r = buscarRascunho(p.id, usuario);
-  if (!r.ficha) throw new ErroApi(409, "Responda as perguntas antes de ajustar.");
+  exigirAberto(r);
+  if (!String(corpo?.texto || "").trim()) throw new ErroApi(422, "Escreva o ajuste que você quer.", "validacao");
   return trocarRascunho(r, aplicarAjuste(r, String(corpo?.texto || ""), usuarioCamada2(usuario)));
 });
 
 rota("PATCH", "/rascunhos/:id", ({ usuario, p, corpo }) => {
   const r = buscarRascunho(p.id, usuario);
-  if (!r.ficha) throw new ErroApi(409, "Responda as perguntas antes de editar a ficha.");
+  exigirAberto(r);
   return trocarRascunho(r, editarFicha(r, corpo?.ficha || {}, usuarioCamada2(usuario)));
 });
 
 rota("POST", "/rascunhos/:id/simulacao", ({ usuario, p, corpo }) => {
   const r = buscarRascunho(p.id, usuario);
-  if (!r.ficha) throw new ErroApi(409, "Monte a ficha antes de testar.");
+  exigirAberto(r);
   const exemplo = String(corpo?.exemplo || "").trim();
   if (!exemplo) throw new ErroApi(422, "Escreva um pedido de exemplo.", "validacao");
-  const t = turno({ texto: exemplo, usuario, u2: usuarioCamada2(usuario), ferramentasDoAgente: r.ficha.ferramentas.map((f) => f.nome), simulacao: true });
+  const t = turno({ texto: exemplo, usuario, u2: usuarioCamada2(usuario), ferramentasDoAgente: r.ficha.ferramentas.filter((f) => f.acesso !== "escrita").map((f) => f.nome), simulacao: true });
   r.testado = true;
   salvar();
   return { resposta: t.resposta, tipo: t.tipo, trajetoria: t.trajetoria, uso: t.uso, simulacao: true };
 });
 
-rota("POST", "/rascunhos/:id/aprovar", ({ usuario, p }) => {
+rota("POST", "/rascunhos/:id/aprovar", ({ usuario, p, corpo }) => {
   const r = buscarRascunho(p.id, usuario);
-  if (!r.ficha) throw new ErroApi(409, "Monte a ficha antes de aprovar.");
-  if (!r.ficha.permissoes.ok) throw new ErroApi(403, "A ficha tem ferramentas que não são liberadas para você. Remova-as antes de aprovar.");
+  exigirAberto(r);
+  if (r.agente_origem) throw new ErroApi(409, "Este rascunho edita um agente que já existe. Use Salvar nova versão.");
+  const visibilidade = corpo?.visibilidade ?? "privado";
+  if (!["privado", "publico"].includes(visibilidade)) throw new ErroApi(422, "Escolha quem pode usar o agente: só você ou toda a Stone.", "validacao");
+  if (!r.ficha.permissoes.ok) throw new ErroApi(403, "A ficha tem ferramentas que não são liberadas para você. Remova-as antes de criar o agente.");
+  if (visibilidade !== "privado" && !r.testado) throw new ErroApi(409, "Teste o agente ao menos uma vez antes de abri-lo para outras pessoas.");
   const agente = {
     id: novoId("ag"),
     nome: r.ficha.nome,
@@ -555,11 +580,51 @@ rota("POST", "/rascunhos/:id/aprovar", ({ usuario, p }) => {
     area: usuario.area,
     dono: usuario.id,
     convidados: [],
+    visibilidade,
+    instrucoes: r.ficha.instrucoes,
     ferramentas: r.ficha.ferramentas.map((f) => f.nome),
     ativo: true,
+    versao: 1,
     criado_em: agora(),
   };
   db.agentes.push(agente);
+  r.etapa = "aprovado";
+  r.agente_id = agente.id;
+  salvar();
+  return agenteParaApi(agente, usuario);
+});
+
+// Editar um agente que já existe: o mesmo rascunho, com a ficha dele. O agente só muda em /salvar.
+rota("POST", "/agentes/:id/edicao", ({ usuario, p }) => {
+  if (!["Colaborador", "Supervisor"].includes(usuario.perfil)) throw new ErroApi(403, "Seu perfil não edita agentes.");
+  const agente = buscarAgente(p.id, usuario);
+  if (!agente.ativo) throw new ErroApi(409, "Este agente foi desativado e não pode ser editado.");
+  if (!pode(usuario, "EDITAR", agente)) throw new ErroApi(403, "Você não tem permissão para editar este agente.");
+  const r = { id: novoId("rs"), usuario: usuario.id, criado_em: agora(), ...rascunhoDeEdicao(agente, usuario, usuarioCamada2(usuario)) };
+  db.rascunhos.push(r);
+  salvar();
+  return rascunhoParaApi(r);
+});
+
+rota("POST", "/rascunhos/:id/salvar", ({ usuario, p }) => {
+  const r = buscarRascunho(p.id, usuario);
+  exigirAberto(r);
+  if (!r.agente_origem) throw new ErroApi(409, "Este rascunho cria um agente novo. Use Criar agente.");
+  if (!r.ficha.nome.trim()) throw new ErroApi(422, "Dê um nome para o agente.", "validacao");
+  if (!r.ficha.objetivo.trim()) throw new ErroApi(422, "Escreva o objetivo do agente.", "validacao");
+  if (!r.ficha.instrucoes.trim()) throw new ErroApi(422, "Escreva o roteiro de trabalho do agente.", "validacao");
+  if (!r.ficha.permissoes.ok) throw new ErroApi(403, "A ficha tem ferramentas que não são liberadas para você. Remova-as antes de salvar.");
+  const agente = db.agentes.find((a) => a.id === r.agente_origem);
+  if (!agente || !pode(usuario, "VER", agente)) throw new ErroApi(404, "Agente não encontrado.");
+  if (!agente.ativo) throw new ErroApi(409, "Este agente foi desativado e não pode ser editado.");
+  if (!pode(usuario, "EDITAR", agente)) throw new ErroApi(403, "Você não tem permissão para editar este agente.");
+  if ((agente.versao ?? 0) !== (r.versao_base ?? 0)) throw new ErroApi(409, "Este agente foi editado depois que você abriu a edição. Abra a edição de novo para partir da versão atual.");
+  if (!mudancasDaEdicao(agente, r.ficha).length) throw new ErroApi(422, "Nada mudou no agente. Altere o nome, o roteiro ou as ferramentas antes de salvar.", "validacao");
+  if (visibilidadeDe(agente) !== "privado" && !r.testado) throw new ErroApi(409, "Teste o agente ao menos uma vez com as mudanças antes de salvar: ele está aberto para outras pessoas.");
+  Object.assign(agente, {
+    nome: r.ficha.nome, objetivo: r.ficha.objetivo, instrucoes: r.ficha.instrucoes,
+    ferramentas: r.ficha.ferramentas.map((f) => f.nome), versao: (r.versao_base ?? 0) + 1,
+  });
   r.etapa = "aprovado";
   r.agente_id = agente.id;
   salvar();

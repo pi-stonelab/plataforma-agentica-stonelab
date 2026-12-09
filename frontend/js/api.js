@@ -191,14 +191,17 @@ export const api = {
 
   ferramentas: () => get("/ferramentas"),
 
-  // Criação guiada (onboarding em 8 etapas)
+  // Criação guiada (descrever, proposta, testar, publicar)
   criarRascunho: (descricao) => post("/rascunhos", { descricao }),
   rascunho: (id) => get(`/rascunhos/${id}`),
   responderRascunho: (id, respostas) => post(`/rascunhos/${id}/respostas`, { respostas }),
   ajustarRascunho: (id, texto) => post(`/rascunhos/${id}/ajustes`, { texto }),
   editarFicha: (id, ficha) => patch(`/rascunhos/${id}`, { ficha }),
   simularRascunho: (id, exemplo) => post(`/rascunhos/${id}/simulacao`, { exemplo }),
-  aprovarRascunho: (id) => post(`/rascunhos/${id}/aprovar`),
+  // Editar um agente que já existe: abre um rascunho com a ficha dele; salvar grava uma versão nova.
+  abrirEdicaoDeAgente: (agenteId) => post(`/agentes/${agenteId}/edicao`),
+  salvarEdicao: (id) => post(`/rascunhos/${id}/salvar`),
+  aprovarRascunho: (id, visibilidade = "privado") => post(`/rascunhos/${id}/aprovar`, { visibilidade }),
 
   // Conectores: as contas externas de cada pessoa (nunca devolvem token, senha nem chat)
   conectores: () => get("/conectores"),
@@ -223,6 +226,7 @@ export const api = {
   rodarAutomacao: (id) => post(`/automacoes/${id}/rodar`),
   pendenciasAutomacoes: () => get("/automacoes/pendencias"),
   sugestoesAutomacoes: () => get("/automacoes/sugestoes"),
+  destinosDeAutomacao: () => get("/automacoes/destinos"),
   interpretarAutomacao: (frase) => post("/automacoes/interpretar", { frase }),
 
   // Monitoramento

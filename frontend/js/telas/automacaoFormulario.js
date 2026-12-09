@@ -1,7 +1,7 @@
 // Nova automação e edição: um formulário com nome, agente, instrução e agenda. Na criação, "Descrever em uma frase"
 // preenche os campos, e uma sugestão (#/automacoes/nova?sugestao=<id>) já chega preenchida.
-// Rotas: GET /agentes, GET /automacoes/sugestoes, POST /automacoes/interpretar, GET /automacoes/{id}, POST /automacoes,
-// PATCH /automacoes/{id}, POST /automacoes/{id}/rodar.
+// Rotas: GET /agentes, GET /automacoes/sugestoes, GET /automacoes/destinos, POST /automacoes/interpretar,
+// GET /automacoes/{id}, POST /automacoes, PATCH /automacoes/{id}, POST /automacoes/{id}/rodar.
 import { api } from "../api.js";
 import { h } from "../util.js";
 import { icone } from "../icones.js";
@@ -13,7 +13,38 @@ const MAXIMO_DA_INSTRUCAO = 1000;
 const MAXIMO_DO_NOME = 80;
 const PREFIXO_DO_ENTENDIMENTO = /^\s*Entendi assim:\s*/i;
 
-const valoresIniciais = () => ({ nome: "", agente_id: "", instrucao: "", frequencia: "dias_uteis", dias_semana: [0], hora: "09:00", data: "" });
+const valoresIniciais = () => ({
+  nome: "", agente_id: "", instrucao: "", frequencia: "dias_uteis", dias_semana: [0], hora: "09:00", data: "", envio: envioVazio(),
+});
+
+// ---------- envio do resultado ----------
+// `forma` é o que a pessoa escolhe; a API guarda a ferramenta. `destino` do e-mail fica vazio na edição: a API nunca devolve o endereço.
+const FORMAS_DE_ENVIO = [
+  { valor: "nenhum", rotulo: "Não enviar", ferramenta: null },
+  { valor: "email", rotulo: "E-mail", ferramenta: "enviar_email" },
+  { valor: "slack", rotulo: "Slack", ferramenta: "enviar_mensagem_slack" },
+  { valor: "telegram", rotulo: "Telegram", ferramenta: "enviar_aviso_telegram" },
+];
+const PADRAO_DE_EMAIL = /^[^@\s,;<>()"']+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
+
+function envioVazio() {
+  return { forma: "nenhum", destino: "", sozinho: false, terceiros: false };
+}
+
+/** O envio que a API devolveu, no formato do formulário. */
+function envioDoFormulario(envio) {
+  const destino = envio?.destinos?.[0];
+  if (!destino) return envioVazio();
+  const forma = FORMAS_DE_ENVIO.find((f) => f.ferramenta === destino.ferramenta)?.valor ?? "nenhum";
+  return { forma, destino: forma === "email" ? "" : destino.destino ?? "", sozinho: envio.sozinho, terceiros: envio.liberar_texto_de_terceiros };
+}
+
+/** O `envio` do pedido: None apaga. No e-mail, destino vazio mantém o endereço que a automação já tem. */
+function envioDoPedido({ forma, destino, sozinho, terceiros }) {
+  const ferramenta = FORMAS_DE_ENVIO.find((f) => f.valor === forma)?.ferramenta;
+  if (!ferramenta) return null;
+  return { sozinho, liberar_texto_de_terceiros: sozinho && terceiros, destinos: [{ ferramenta, destino: destino.trim() || null }] };
+}
 
 const comInicialMaiuscula = (texto) => texto.charAt(0).toUpperCase() + texto.slice(1);
 
@@ -28,6 +59,8 @@ export function telaFormularioDeAutomacao({ automacaoId = null, consulta, ir }) 
     interpretacao: null,
     valores: valoresIniciais(),
     agentes: [],
+    destinos: { enviar_mensagem_slack: [], enviar_aviso_telegram: [], prontidao: {} },
+    envioOriginal: envioVazio(),
   };
   const corpo = h("div", { class: "formulario-automacao" }, carregando(automacaoId ? "Carregando a automação…" : "Um instante…"));
   const editando = () => estado.original !== null;
@@ -175,6 +208,88 @@ export function telaFormularioDeAutomacao({ automacaoId = null, consulta, ir }) 
       )),
     );
 
+    // ---------- enviar o resultado ----------
+    const e = v.envio;
+    const blocoDoEnvio = h("fieldset", { class: "grupo-opcoes bloco-envio" });
+
+    /** O envio ainda não funciona para a pessoa: sem a conta ligada a prévia nem é montada e a execução falha. Só avisa, não impede de salvar. */
+    function avisoDeProntidao() {
+      const situacao = estado.destinos.prontidao?.[FORMAS_DE_ENVIO.find((f) => f.valor === e.forma)?.ferramenta];
+      if (!situacao || situacao.pronto !== false) return null;
+      const falta = {
+        email: `A forma de envio de e-mail escolhida (${situacao.forma}) ainda não está pronta.`,
+        slack: "Você ainda não ligou a sua conta do Slack.",
+        telegram: "Você ainda não vinculou o seu Telegram.",
+      }[e.forma];
+      return h("p", { class: "caixa-aviso ajuda-envio", role: "note" }, icone("alerta"), `${falta} Sem isso o envio não é preparado e a execução falha. Resolva em `, h("a", { href: "#/conectores" }, "Conectores"), ".");
+    }
+
+    function desenharEnvio() {
+      const forma = e.forma;
+      const lista = forma === "slack" ? estado.destinos.enviar_mensagem_slack : estado.destinos.enviar_aviso_telegram;
+      const emailGuardado = editando() && estado.original.envio?.destinos?.some((d) => d.ferramenta === "enviar_email");
+      const destinoGuardado = estado.original?.envio?.destinos?.find((d) => d.ferramenta === "enviar_email")?.destino_exibido;
+      const destino = forma === "email"
+        ? h("div", { class: "campo" },
+            h("label", { for: "envio-email" }, "Para qual endereço?"),
+            h("p", { class: "texto-3", id: "ajuda-envio-email" }, "O agente só consegue enviar para este endereço. Ele não vê o endereço: a plataforma o coloca na hora de enviar."),
+            h("input", {
+              class: "entrada", id: "envio-email", type: "email", autocomplete: "off", maxlength: 254, "aria-describedby": "ajuda-envio-email",
+              placeholder: emailGuardado && !e.destino ? `Mantido: ${destinoGuardado}` : "nome@exemplo.example", value: e.destino,
+              oninput: (ev) => { e.destino = ev.target.value; },
+            }),
+          )
+        : forma === "nenhum"
+          ? null
+          : h("div", { class: "campo" },
+              h("label", { for: "envio-lista" }, forma === "slack" ? "Em qual canal?" : "Em qual chat?"),
+              lista.length
+                ? h("select", { class: "entrada", id: "envio-lista", onchange: (ev) => { e.destino = ev.target.value; } },
+                    h("option", { value: "" }, "Escolha"),
+                    lista.map((item) => h("option", { value: item.destino, selected: item.destino === e.destino }, item.rotulo)),
+                  )
+                : h("p", { class: "texto-3" }, "A plataforma ainda não liberou nenhum destino desta forma."),
+            );
+      const como = forma === "nenhum"
+        ? null
+        : h("div", { class: "campo" },
+            h("div", { class: "sugestoes" },
+              [{ valor: false, rotulo: "Deixar na fila para eu conferir e enviar" }, { valor: true, rotulo: "Enviar sozinho" }].map((opcao) =>
+                h("label", { class: "chip-opcao" },
+                  h("input", { type: "radio", name: "envio-como", checked: e.sozinho === opcao.valor, onchange: () => { e.sozinho = opcao.valor; desenharEnvio(); } }),
+                  h("span", {}, opcao.rotulo),
+                ),
+              ),
+            ),
+            e.sozinho
+              ? h("div", { class: "texto-3 ajuda-envio" },
+                  h("p", {}, "Sai sozinho só para o destino acima. O que tem CPF, cartão, telefone ou código de lojista (no e-mail) continua esperando você. Se o agente ler mensagens, e-mails ou documentos de terceiros durante a rodada, o envio também espera."),
+                  h("label", { class: "conferencia-destinatario" },
+                    h("input", { type: "checkbox", checked: e.terceiros, onchange: (ev) => { e.terceiros = ev.target.checked; } }),
+                    "Enviar sozinho mesmo depois de o agente ler conteúdo de terceiros",
+                  ),
+                )
+              : h("p", { class: "texto-3 ajuda-envio" }, "O envio aparece na caixa \"Aguardando você\", com um aviso na barra lateral. Você confere e clica em Enviar."),
+            h("p", { class: "texto-3 ajuda-envio" }, "\"Salvar e testar agora\" sempre deixa o envio na fila, para você ver o que sairia."),
+          );
+      blocoDoEnvio.replaceChildren(...[
+        h("legend", {}, "Enviar o resultado para algum lugar?"),
+        h("div", { class: "sugestoes" }, FORMAS_DE_ENVIO.map((f) =>
+          h("label", { class: "chip-opcao" },
+            h("input", { type: "radio", name: "envio-forma", value: f.valor, checked: e.forma === f.valor, onchange: () => {
+              e.forma = f.valor;
+              e.destino = f.valor === estado.envioOriginal.forma ? estado.envioOriginal.destino : "";
+              desenharEnvio();
+            } }),
+            h("span", {}, f.rotulo),
+          ),
+        )),
+        avisoDeProntidao(),
+        destino,
+        como,
+      ].filter(Boolean));
+    }
+
     function atualizarAgenda() {
       blocoDosDias.hidden = v.frequencia !== "semanal";
       blocoDaData.hidden = v.frequencia !== "uma_vez";
@@ -192,20 +307,36 @@ export function telaFormularioDeAutomacao({ automacaoId = null, consulta, ir }) 
         hora: v.hora,
         data: v.frequencia === "uma_vez" ? v.data : null,
       };
-      if (!editando()) return novo;
+      const envio = envioDoPedido(v.envio);
+      if (!editando()) return envio ? { ...novo, envio } : novo;
       const mudou = {};
       for (const [campo, valor] of Object.entries(novo)) {
         const antes = estado.original[campo];
         const igual = Array.isArray(valor) ? mesmaLista(valor, antes ?? []) : valor === antes;
         if (!igual) mudou[campo] = valor;
       }
+      if (JSON.stringify(v.envio) !== JSON.stringify(estado.envioOriginal)) mudou.envio = envio;
       return mudou;
+    }
+
+    /** A falha que dá para ver antes de enviar o pedido; a API confere tudo de novo. */
+    function conferirEnvio() {
+      if (e.forma === "nenhum") return null;
+      if (e.forma === "email") {
+        const guardado = estado.envioOriginal.forma === "email";
+        if (!e.destino.trim() && !guardado) return "Digite o endereço de e-mail do envio.";
+        if (e.destino.trim() && !PADRAO_DE_EMAIL.test(e.destino.trim())) return "O endereço de e-mail do envio não parece certo. Use o formato nome@exemplo.example.";
+        return null;
+      }
+      return e.destino ? null : `Escolha ${e.forma === "slack" ? "o canal" : "o chat"} do envio.`;
     }
 
     async function salvar(testar) {
       erro.hidden = true;
       if (v.frequencia === "semanal" && !v.dias_semana.length) return mostrarErro("Escolha ao menos um dia da semana.");
       if (v.frequencia === "uma_vez" && !v.data) return mostrarErro("Escolha o dia da execução.");
+      const falhaDoEnvio = conferirEnvio();
+      if (falhaDoEnvio) return mostrarErro(falhaDoEnvio);
       botoes.forEach((b) => { b.disabled = true; });
       try {
         const pedido = corpoDoPedido();
@@ -253,8 +384,9 @@ export function telaFormularioDeAutomacao({ automacaoId = null, consulta, ir }) 
       blocoDaData,
       blocoDosDias,
       previaDaAgenda,
+      blocoDoEnvio,
       h("p", { class: "caixa-info nota-automacao", role: "note" }, icone("escudo"),
-        "Sem você olhando, o agente só lê e prepara. Qualquer envio ou alteração espera a sua confirmação."),
+        "Sem você olhando, o agente só lê e prepara. Qualquer envio ou alteração espera a sua confirmação, a não ser o envio sozinho que você escolher acima, só para o destino que você fixou."),
       erro,
       h("div", { class: "linha acoes-formulario" },
         h("a", { class: "botao fantasma", href: `#/${voltarPara()}` }, "Cancelar"),
@@ -265,6 +397,7 @@ export function telaFormularioDeAutomacao({ automacaoId = null, consulta, ir }) 
     );
     if (!estado.agentes.length && !v.agente_id) botoes.forEach((b) => { b.disabled = true; });
     atualizarAgenda();
+    desenharEnvio();
     return form;
   }
 
@@ -278,21 +411,24 @@ export function telaFormularioDeAutomacao({ automacaoId = null, consulta, ir }) 
     corpo.replaceChildren(carregando(automacaoId ? "Carregando a automação…" : "Um instante…"));
     const sugestaoId = consulta?.get("sugestao");
     try {
-      const [agentes, automacao, sugestoes] = await Promise.all([
+      const [agentes, automacao, sugestoes, destinos] = await Promise.all([
         api.agentes(),
         automacaoId ? api.automacao(automacaoId) : null,
         sugestaoId ? api.sugestoesAutomacoes().catch(() => []) : [],
+        api.destinosDeAutomacao().catch(() => null),
       ]);
+      if (destinos) estado.destinos = { ...estado.destinos, ...destinos };
       estado.agentes = agentes.filter((a) => a.acoes.includes("EXECUTAR") && a.ativo);
       if (automacao) {
         const { nome, agente_id, instrucao, frequencia, dias_semana, hora, data } = automacao;
         estado.original = automacao;
-        estado.valores = { nome, agente_id, instrucao, frequencia, dias_semana: dias_semana ?? [], hora, data: data ?? "" };
+        estado.envioOriginal = envioDoFormulario(automacao.envio);
+        estado.valores = { nome, agente_id, instrucao, frequencia, dias_semana: dias_semana ?? [], hora, data: data ?? "", envio: { ...estado.envioOriginal } };
       }
       estado.sugestao = sugestoes.find((s) => s.id === sugestaoId) ?? null;
       if (estado.sugestao) {
         const { nome, agente_id, instrucao, frequencia, dias_semana, hora, data } = estado.sugestao;
-        estado.valores = { nome, agente_id, instrucao, frequencia, dias_semana: dias_semana ?? [], hora, data: data ?? "" };
+        estado.valores = { nome, agente_id, instrucao, frequencia, dias_semana: dias_semana ?? [], hora, data: data ?? "", envio: envioVazio() };
       }
     } catch (erro) {
       corpo.replaceChildren(caixaErro(erro, iniciar), h("a", { class: "botao", href: "#/automacoes" }, "Voltar às automações"));

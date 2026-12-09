@@ -11,6 +11,7 @@ from ferramentas.integracoes.telegram.conector import (
     TAMANHO_MAXIMO_DO_TEXTO,
 )
 from ferramentas.integracoes.telegram.conector import CONECTOR as TELEGRAM
+from ferramentas.mascara import contar_mascarados
 from ferramentas.mensagens_internas import (
     assinado,
     com_rotulo,
@@ -55,6 +56,12 @@ class EnviarAvisoTelegram(FerramentaComConfirmacao):
         conteudo = {"chat": chat, "texto": texto}
         previa = {"chat": com_rotulo(chat, TELEGRAM.rotulos()), "texto": texto}
         return conteudo, previa
+
+    def destino_do_envio(self, conteudo):
+        return conteudo["chat"]
+
+    def com_dado_sensivel(self, conteudo):
+        return bool(contar_mascarados(conteudo["texto"]))
 
     def efetivar(self, conteudo, usuario):
         fonte = _fonte()

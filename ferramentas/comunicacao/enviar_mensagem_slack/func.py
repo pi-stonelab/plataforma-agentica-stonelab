@@ -9,6 +9,7 @@ from ferramentas.integracoes.slack.conector import (
     FONTE_SIMULADA,
     TAMANHO_MAXIMO_DO_TEXTO,
 )
+from ferramentas.mascara import contar_mascarados
 from ferramentas.mensagens_internas import (
     assinado,
     com_rotulo,
@@ -50,6 +51,12 @@ class EnviarMensagemSlack(FerramentaComConfirmacao):
         conteudo = {"canal": canal, "texto": texto}
         previa = {"canal": com_rotulo(canal, SLACK.rotulos(), "#"), "texto": texto}
         return conteudo, previa
+
+    def destino_do_envio(self, conteudo):
+        return conteudo["canal"]
+
+    def com_dado_sensivel(self, conteudo):
+        return bool(contar_mascarados(conteudo["texto"]))
 
     def efetivar(self, conteudo, usuario):
         fonte = _fonte()
