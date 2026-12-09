@@ -81,8 +81,10 @@ export function normalizarPasso(passo, indice = 0) {
   }
   const m = texto.match(/^Passo\s+(\d+):\s*(\w+)\s*->\s*(.*)$/i);
   const resumo = m ? m[3] : texto;
-  const status = /permissao_negada|bloqueado|não liberado/i.test(resumo) ? "bloqueado" : /erro|inválid|invalido|indisponivel/i.test(resumo) ? "erro" : "ok";
-  return { passo: m ? Number(m[1]) : indice + 1, acao: m ? m[2].toUpperCase() : "INVALIDO", alvo: "", resumo, status, tipo_erro: null };
+  const ehLimite = Boolean(m) && /^limite:/i.test(resumo);
+  const status = ehLimite ? "ok" : /permissao_negada|bloqueado|não liberado/i.test(resumo) ? "bloqueado" : /erro|inválid|invalido|indisponivel/i.test(resumo) ? "erro" : "ok";
+  const acao = ehLimite ? "LIMITE" : m ? m[2].toUpperCase() : "INVALIDO";
+  return { passo: m ? Number(m[1]) : indice + 1, acao, alvo: "", resumo, status, tipo_erro: null };
 }
 
 /** Visão técnica de um passo: ação, alvo e resumo como o agente devolveu. */
@@ -130,6 +132,13 @@ function textoDaLeitura(p) {
   return "Viu quais ferramentas estão liberadas para você";
 }
 
+function textoDoLimite(resumo) {
+  if (/tempo/i.test(resumo)) return "Parou porque o tempo do turno acabou";
+  if (/mesma ferramenta/i.test(resumo)) return "Parou porque repetiu a mesma ferramenta com os mesmos dados";
+  if (/indispon/i.test(resumo)) return "O modelo ficou indisponível";
+  return "Parou por um limite do turno";
+}
+
 /** Um passo em frase de quem trabalha: o que o agente fez, sem o vocabulário do protocolo. */
 export function descreverPasso(bruto, indice = 0) {
   const p = normalizarPasso(bruto, indice);
@@ -147,7 +156,7 @@ export function descreverPasso(bruto, indice = 0) {
     case "PERGUNTAR": return { icone: "pergunta", tom: "info", texto: "Pediu uma informação a você" };
     case "CONFIRMAR": return { icone: "cadeado", tom: "aviso", texto: "Pediu a sua confirmação antes de agir" };
     case "FINAL": return { icone: "check", tom: "ok", texto: "Montou a resposta" };
-    case "LIMITE": return { icone: "alerta", tom: "aviso", texto: /tempo/i.test(p.resumo) ? "Parou porque o tempo do turno acabou" : "O modelo ficou indisponível" };
+    case "LIMITE": return { icone: "alerta", tom: "aviso", texto: textoDoLimite(p.resumo) };
     default: return { icone: "info", tom: "aviso", texto: "O modelo respondeu fora do formato e este passo foi descartado" };
   }
 }
@@ -246,6 +255,7 @@ export function trajetoria(passos, { aberta = false, uso = null, acoes = [] } = 
       const ligar = chave.getAttribute("aria-checked") !== "true";
       chave.setAttribute("aria-checked", String(ligar));
       tecnico.hidden = !ligar;
+      if (ligar) tecnico.scrollIntoView({ block: "nearest" });
       lembrarDetalhesTecnicos(ligar);
     },
   }, h("span", { class: "interruptor-bola" }));
@@ -261,6 +271,7 @@ export function trajetoria(passos, { aberta = false, uso = null, acoes = [] } = 
       const abrir = detalhe.hidden;
       detalhe.hidden = !abrir;
       alternar.setAttribute("aria-expanded", String(abrir));
+      if (abrir) detalhe.scrollIntoView({ block: "nearest" });
     },
   }, "Como cheguei nisso", icone("baixo"));
 

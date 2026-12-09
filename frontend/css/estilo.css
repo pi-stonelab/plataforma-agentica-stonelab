@@ -319,6 +319,7 @@ select.filtro-area { width: auto; }
 .textos-conversa { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .textos-conversa .titulo, .textos-conversa .texto-3 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .item-conversa .titulo { font-weight: 600; }
+.textos-conversa .titulo { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }  /* duas linhas: a data no fim do título das automáticas continua à vista */
 
 /* ---------- Chat ---------- */
 .chat { display: grid; grid-template-columns: 290px minmax(0, 1fr); flex: 1; min-height: 0; }
@@ -366,6 +367,7 @@ select.filtro-area { width: auto; }
 .rastro-resumo .botao-texto:not([aria-controls]) { margin-left: auto; }
 .rastro-detalhe { display: flex; flex-direction: column; gap: 10px; padding: 2px 0 2px 14px; border-left: 2px solid var(--borda); }
 .rastro-detalhe[hidden], .rastro-tecnico[hidden] { display: none; }
+.rastro-detalhe, .rastro-tecnico { scroll-margin-bottom: 16px; }
 .linha-do-tempo { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .passo-humano { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 8px; align-items: start; color: var(--texto-2); }
 .ponto-humano { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--verde-100); color: var(--verde-700); }
@@ -736,7 +738,7 @@ table.tabela { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
   .uso-rodape { order: 3; }
   .uso-valores { display: none; }
   .rastro-resumo > .rastro-texto { flex: 1 1 calc(100% - 40px); min-width: 0; }
-  .mensagens > * { scroll-margin-bottom: 240px; }  /* o fim da conversa não fica atrás da caixa fixa nem da barra de baixo */
+  .mensagens > *, .rastro-detalhe, .rastro-tecnico { scroll-margin-bottom: 240px; }  /* o fim da conversa não fica atrás da caixa fixa nem da barra de baixo */
   .conf-campos { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .conf-campos dd { margin-bottom: 8px; }
   .pergunta-rapida { flex-wrap: wrap; padding: 8px 10px; }
