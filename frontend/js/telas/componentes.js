@@ -47,7 +47,7 @@ export function avisoDeLimite(uso, { verUso = true } = {}) {
 
 // ---------- Trajetória do agente (o "rastro" da KAN-60) ----------
 const ICONE_ACAO = { LER: "livro", USAR: "ferramenta", PERGUNTAR: "pergunta", FINAL: "check", CONFIRMAR: "cadeado", BLOQUEIO: "escudo" };
-const ROTULO_ACAO = { LER: "Leu", USAR: "Usou ferramenta", PERGUNTAR: "Perguntou", FINAL: "Respondeu", CONFIRMAR: "Pediu confirmação", BLOQUEIO: "Barrou o pedido", INVALIDO: "Formato inválido" };
+const ROTULO_ACAO = { LER: "Leu", USAR: "Usou ferramenta", PERGUNTAR: "Perguntou", FINAL: "Respondeu", CONFIRMAR: "Pediu confirmação", BLOQUEIO: "Barrou o pedido", LIMITE: "Interrompeu", INVALIDO: "Formato inválido" };
 
 // `tipo_erro` das ferramentas (CONTRATO_API.md, §4.7) em linguagem de quem usa.
 const MOTIVO_DO_ERRO = {
@@ -60,6 +60,9 @@ const MOTIVO_DO_ERRO = {
   erro_interno: "houve um erro interno",
 };
 
+// Passos que o motor (agente.py) escreve sem a seta: "Passo 2: resposta final entregue", "Passo 4: modelo indisponível".
+const PASSO_SEM_SETA = /^Passo\s+(\d+):\s*(resposta final entregue|limite: .*|modelo indisponível.*)$/i;
+
 const CHAVE_DETALHES_TECNICOS = "stonelab.detalhes-tecnicos";
 let contadorDeRastros = 0;
 
@@ -71,6 +74,11 @@ let contadorDeRastros = 0;
 export function normalizarPasso(passo, indice = 0) {
   if (passo && typeof passo === "object") return passo;
   const texto = String(passo ?? "");
+  const semSeta = texto.match(PASSO_SEM_SETA);
+  if (semSeta) {
+    const acao = /^resposta final/i.test(semSeta[2]) ? "FINAL" : "LIMITE";
+    return { passo: Number(semSeta[1]), acao, alvo: "", resumo: semSeta[2], status: "ok", tipo_erro: null };
+  }
   const m = texto.match(/^Passo\s+(\d+):\s*(\w+)\s*->\s*(.*)$/i);
   const resumo = m ? m[3] : texto;
   const status = /permissao_negada|bloqueado|não liberado/i.test(resumo) ? "bloqueado" : /erro|inválid|invalido|indisponivel/i.test(resumo) ? "erro" : "ok";
@@ -139,6 +147,7 @@ export function descreverPasso(bruto, indice = 0) {
     case "PERGUNTAR": return { icone: "pergunta", tom: "info", texto: "Pediu uma informação a você" };
     case "CONFIRMAR": return { icone: "cadeado", tom: "aviso", texto: "Pediu a sua confirmação antes de agir" };
     case "FINAL": return { icone: "check", tom: "ok", texto: "Montou a resposta" };
+    case "LIMITE": return { icone: "alerta", tom: "aviso", texto: /tempo/i.test(p.resumo) ? "Parou porque o tempo do turno acabou" : "O modelo ficou indisponível" };
     default: return { icone: "info", tom: "aviso", texto: "O modelo respondeu fora do formato e este passo foi descartado" };
   }
 }
