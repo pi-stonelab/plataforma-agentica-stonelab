@@ -12,6 +12,8 @@ const CONVERSAS_RECENTES = 5;
 
 const agenteUsavel = (a) => a.ativo && a.acoes.includes("EXECUTAR");
 const daPlataforma = (a) => a.dono?.id === "plataforma"; // o agente geral: sem área e sem dono pessoa
+/** Nomes das ferramentas ativas que o cargo da pessoa pode usar. */
+const ferramentasLiberadas = (catalogo) => new Set(catalogo.filter((f) => f.liberada && f.status === "ativa").map((f) => f.nome));
 const agentesParaPerguntar = (lista) => lista.filter(agenteUsavel).sort((a, b) => Number(daPlataforma(b)) - Number(daPlataforma(a)));
 
 export function telaPainel({ usuario, ir }) {
@@ -101,16 +103,17 @@ export function telaPainel({ usuario, ir }) {
   async function carregar() {
     if (ehGestor) return;
     try {
-      const [listaA, listaC, alertas, pendencias] = await Promise.all([
+      const [listaA, listaC, alertas, pendencias, catalogo] = await Promise.all([
         api.agentes(),
         api.conversas(),
         api.alertas().catch(() => []),
         usaAutomacoes(usuario) ? api.pendenciasAutomacoes().catch(() => null) : null,
+        api.ferramentas().catch(() => null), // sem a lista, as ideias de pergunta confiam só nas ferramentas do agente
       ]);
       agentes = listaA;
       desenharAgentes();
       desenharPendencias(pendencias);
-      pergunta.liberar(agentesParaPerguntar(listaA));
+      pergunta.liberar(agentesParaPerguntar(listaA), catalogo && ferramentasLiberadas(catalogo));
       lugarDoResumo.replaceChildren(...frasesDoResumo(listaA, listaC, alertas, usuario.uso_mes));
 
       recentes.replaceChildren(

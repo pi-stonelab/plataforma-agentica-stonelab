@@ -337,6 +337,11 @@ textarea.pergunta-campo { min-height: 112px; max-height: 280px; padding: 14px 16
 .pergunta-rodape { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .pergunta-acoes { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .pergunta-agente { min-height: 48px; max-width: 260px; min-width: 0; padding: 0 12px; border: 1px solid var(--borda-campo); border-radius: var(--raio-p); background: var(--superficie); color: var(--texto); cursor: pointer; }
+.ideias { display: contents; }
+.chip.com-icone { display: inline-flex; align-items: center; gap: 6px; }
+.chip.com-icone .icone { width: 16px; height: 16px; flex: none; }
+.chip.mais-ideias { border-style: dashed; color: var(--texto-2); }
+.chip.mais-ideias[hidden] { display: none; }
 .botao.grande { min-height: 48px; padding: 0 24px; font-size: 1rem; font-weight: 600; }
 .resumo-inicio { color: var(--texto-2); font-size: 0.92rem; }
 .resumo-inicio .tom-aviso { color: var(--aviso); }
