@@ -304,6 +304,20 @@ class PedidoOAuth(Base):
     expira_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
 
 
+class LinkDeAcesso(Base):
+    """Um link de login enviado por e-mail (magic link). Vale `LINK_DE_ACESSO_MINUTOS` e uma vez só.
+
+    Guarda só o resumo (SHA-256) do token: quem lê o banco não consegue entrar com um link em aberto. Usar o link
+    apaga a linha (e os outros links da mesma pessoa)."""
+
+    __tablename__ = "links_de_acesso"
+
+    resumo: Mapped[str] = mapped_column(String(64), primary_key=True)
+    id_usuario: Mapped[str] = mapped_column(String(32), index=True)
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
+    expira_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
 class PreferenciaDeEnvio(Base):
     """Por onde a pessoa quer que o `enviar_email` envie (`plataforma`, `smtp_proprio`, `gmail` ou `outlook`)."""
 

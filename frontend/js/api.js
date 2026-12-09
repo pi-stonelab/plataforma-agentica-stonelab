@@ -57,7 +57,7 @@ async function requisitar(metodo, caminho, corpo) {
     try {
       return await (await mock()).atender(metodo, caminho, corpo, token);
     } catch (erro) {
-      if (erro instanceof ErroApi && erro.status === 401 && caminho !== "/auth/login") aoExpirar();
+      if (erro instanceof ErroApi && erro.status === 401 && !caminho.startsWith("/auth/")) aoExpirar();
       throw erro;
     }
   }
@@ -85,7 +85,7 @@ async function requisitar(metodo, caminho, corpo) {
     dados = null;
   }
   if (!resposta.ok) {
-    if (resposta.status === 401 && caminho !== "/auth/login") aoExpirar();
+    if (resposta.status === 401 && !caminho.startsWith("/auth/")) aoExpirar();
     throw lerErro(resposta.status, dados);
   }
   return dados;
@@ -157,6 +157,8 @@ export const api = {
   // ----- Sprint 2 (KAN-60) -----
   saude: () => get("/health"),
   login: (email, senha) => post("/auth/login", { email, senha }),
+  pedirLink: (email) => post("/auth/link", { email }),
+  entrarComLink: (token) => post("/auth/link/entrar", { token }),
   me: () => get("/me"),
   agentes: () => get("/agentes"),
   agente: (id) => get(`/agentes/${id}`),

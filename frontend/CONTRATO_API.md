@@ -21,7 +21,9 @@ Não é preciso abrir nenhum arquivo `.js` do front: cada rota, campo, código d
 | # | Método e caminho | Sprint | Quem pode | Tela que usa |
 | --- | --- | --- | --- | --- |
 | 1 | `GET /health` | 2 | qualquer um, sem token | (diagnóstico) |
-| 2 | `POST /auth/login` | 2 | qualquer um, sem token | Login |
+| 2 | `POST /auth/login` | 2 | qualquer um, sem token | (scripts e testes; a tela usa 2a e 2b) |
+| 2a | `POST /auth/link` | 4 | qualquer um, sem token | Login (pedir o link por e-mail) |
+| 2b | `POST /auth/link/entrar` | 4 | qualquer um, sem token | Login (volta do link do e-mail) |
 | 3 | `GET /me` | 2 | logado | todas (barra lateral, faixa de gasto) |
 | 4 | `GET /agentes` | 2 | logado | Painel, Chat |
 | 5 | `GET /agentes/{id}` | 2 | quem pode `VER` o agente | Chat |
@@ -77,7 +79,7 @@ não mostram a caixa "Aguardando você" nem o contador.
 | Item | Regra |
 | --- | --- |
 | Formato | JSON. O front envia `Content-Type: application/json` e `Accept: application/json` |
-| Login | `Authorization: Bearer <token>` em todas as rotas, menos `/health` e `/auth/login` |
+| Login | `Authorization: Bearer <token>` em todas as rotas, menos `/health`, `/auth/login`, `/auth/link` e `/auth/link/entrar` |
 | Quem é a pessoa | **Sempre do token + banco.** O front nunca envia perfil, área, nível nem carteira, e o back-end não deve aceitar esses campos no corpo |
 | Datas e horas | ISO 8601 com fuso: `2026-11-12T14:03:00-03:00` (o `Z` de UTC também serve) |
 | Dias | `YYYY-MM-DD` no fuso de Brasília (o "hoje" do gráfico tem que bater com o relógio da pessoa) |
@@ -395,6 +397,28 @@ Saída `200`: `{ "token": "eyJhbGciOi...", "tipo": "bearer" }`.
 - Compare o e-mail sem diferenciar maiúsculas e ignorando espaços nas pontas.
 - Erro `401`: `{"detail": "E-mail ou senha inválidos."}`. **A mesma mensagem** para e-mail inexistente e senha errada.
 - Validade do token: sugestão de 8 horas. Ao expirar, qualquer rota responde `401` e o front volta ao login.
+
+### 5.2a `POST /auth/link` (login por link)
+Sem token. A tela de login pede só o e-mail; a pessoa entra pelo link que chega na caixa dela.
+```json
+{ "email": "ana.lima@stonesim.example" }
+```
+Saída `202`: `{ "mensagem": "Se o e-mail estiver cadastrado, você vai receber um link de acesso.", "validade_minutos": 15 }`.
+- **A mesma resposta** (texto e tempo) para e-mail cadastrado, inexistente ou de funcionário inativo: o trabalho roda depois da resposta.
+- O link é `LINK_DE_ACESSO_URL` + `#/login?token=<token>`. Vale 15 minutos (`LINK_DE_ACESSO_MINUTOS`) e uma vez só.
+- No máximo 3 links valendo por pessoa; passou disso, o pedido é ignorado em silêncio (mesma resposta `202`).
+- O front espera 60 s antes de deixar reenviar.
+
+### 5.2b `POST /auth/link/entrar`
+Sem token. O front chama quando abre `#/login?token=...`, e logo tira o token da barra de endereço (`history.replaceState`).
+```json
+{ "token": "msMhvxzGmbcXN..." }
+```
+Saída `200`: `{ "token": "eyJhbGciOi...", "tipo": "bearer" }`, o mesmo de 5.2. Depois o front chama `GET /me`.
+- Usar o link apaga os outros links da mesma pessoa.
+- Erro `401`: `{"detail": "Este link venceu ou já foi usado. Peça um novo."}`. **A mesma mensagem** para link vencido, já usado,
+  inventado ou de funcionário desligado depois do pedido. O front mostra a tela "Este link não vale mais".
+- Erro `503`: diretório de funcionários fora do ar. O link **continua valendo**; o front oferece "Tentar de novo".
 
 ### 5.3 `GET /me`
 Saída `200`: um `Usuario` (4.1). Sem `uso_mes` na Sprint 2 está tudo bem.
@@ -1043,7 +1067,8 @@ Os agentes da demo no back-end real entram com o seed de agentes (KAN-60), usand
 
 ### 7.2 Modo mock do front
 O roteiro da demo em modo mock (`frontend/README.md`) usa estas contas e agentes, que existem só no navegador.
-Senha de todas: `stone123` (dado sintético, só para a demo).
+Senha de todas: `stone123` (dado sintético, só para a demo). A tela de login usa o link (5.2a e 5.2b): no mock não há e-mail, e
+o botão "Abrir o e-mail da demonstração" faz o papel de abrir o link que chegou.
 
 | id | Nome | E-mail | Perfil | Área | Carteira | Limite/mês |
 | --- | --- | --- | --- | --- | --- | --- |

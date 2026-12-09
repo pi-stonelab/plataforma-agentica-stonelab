@@ -35,6 +35,7 @@ uvicorn app.main:app --reload
 - http://127.0.0.1:8000/health → `{"status": "ok", "banco": "ok"}`
 - http://127.0.0.1:8000/docs → documentação das rotas (contrato com a interface)
 - `POST /auth/login` com `{"email", "senha"}` → `{"token", "tipo"}`; `GET /me` com `Authorization: Bearer <token>`
+- Login por link: `POST /auth/link` com `{"email"}` e `POST /auth/link/entrar` com `{"token"}` (veja "Login por link" abaixo)
 
 ## Demonstração
 
@@ -128,6 +129,19 @@ Saíram `JIRA_EMAIL`, `JIRA_TOKEN` e `SLACK_TOKEN`: Jira e Slack agora usam a co
 
 Como rodar sem serviços de fora: sem `*_CLIENT_ID` a integração fica "não configurada" (ou simulada, se `*_MODO=simulado`) e a tela mostra isso.
 Teste de ponta a ponta: suba o back-end, abra `/app/?mock=0`, entre numa conta e abra Conectores.
+
+## Login por link
+
+A tela de login pede só o e-mail e manda um link de acesso (magic link). Regras e motivos em `app/link_de_acesso.py`.
+
+| Variável | Para que serve |
+| --- | --- |
+| `LINK_DE_ACESSO_URL` | Endereço da interface que vai no e-mail, sem `#`. Padrão: `http://127.0.0.1:8000/app/?mock=0`. Nunca sai do cabeçalho Host do pedido. |
+| `LINK_DE_ACESSO_MINUTOS` | Validade do link (1 a 60). Padrão: 15. |
+| `LINK_DE_ACESSO_NO_TERMINAL` | `1` mostra o link no terminal do uvicorn e não envia e-mail. **Só na sua máquina**: o link entra na conta. |
+
+O e-mail sai pelo SMTP da plataforma (`EMAIL_SMTP_*`). As contas da demo são `@stonesim.example` e não recebem e-mail de verdade:
+para testar, use `LINK_DE_ACESSO_NO_TERMINAL=1`, peça o link na tela e abra o endereço que aparecer no terminal.
 
 ## Testes
 

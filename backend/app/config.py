@@ -31,6 +31,14 @@ class Configuracao(BaseSettings):
     # Login: segredo que assina o token (obrigatório para subir a API) e validade do token.
     jwt_segredo: SecretStr | None = None
     jwt_validade_horas: float = 8.0
+    # Login por link (magic link). Endereço da interface que vai no e-mail, sem "#": o link é este endereço com
+    # "#/login?token=..." no fim. Vem só daqui, nunca do cabeçalho Host do pedido (quem forjasse o Host receberia o
+    # link de outra pessoa). O ?mock=0 faz o navegador de quem abre o link usar o back-end real.
+    link_de_acesso_url: str = "http://127.0.0.1:8000/app/?mock=0"
+    link_de_acesso_minutos: int = Field(default=15, ge=1, le=60)
+    # Só em desenvolvimento: mostra o link no terminal do uvicorn (as contas da demo são @stonesim.example e o e-mail
+    # não chega a ninguém). Nunca ligar fora da máquina de quem desenvolve: o link entra na conta.
+    link_de_acesso_no_terminal: bool = False
     # Senha das contas da demo (python -m app.seed); --senha na linha de comando vence.
     seed_senha_demo: SecretStr | None = None
 
