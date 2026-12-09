@@ -25,6 +25,7 @@
   --superficie-2: #f2f4f0;
   --borda: #e3e7e1;
   --borda-forte: #cbd2c8;
+  --borda-campo: #879188;     /* contorno de campo: 3:1 sobre branco (WCAG 1.4.11) */
   --texto: #18211b;
   --texto-2: #4f5b53;
   --texto-3: #66716a;
@@ -71,6 +72,7 @@
     --superficie-2: #1b2420;
     --borda: #27312b;
     --borda-forte: #38453d;
+    --borda-campo: #6b7a71;
     --texto: #e7eee9;
     --texto-2: #b4c0b8;
     --texto-3: #8f9c94;
@@ -202,7 +204,7 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .campo[hidden] { display: none; }
 .campo label { font-weight: 600; font-size: 0.88rem; }
 .entrada, textarea.entrada, select.entrada {
-  width: 100%; border: 1px solid var(--borda-forte); border-radius: var(--raio-p);
+  width: 100%; border: 1px solid var(--borda-campo); border-radius: var(--raio-p);
   padding: 10px 12px; background: var(--superficie);
 }
 textarea.entrada { resize: vertical; min-height: 96px; }
@@ -286,7 +288,7 @@ textarea.entrada { resize: vertical; min-height: 96px; }
 .agente-icone .icone { width: 22px; height: 22px; }
 
 /* ---------- Início ---------- */
-.pergunta-rapida { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 16px; border: 1px solid var(--borda-forte); border-radius: var(--raio); background: var(--superficie); }
+.pergunta-rapida { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 16px; border: 1px solid var(--borda-campo); border-radius: var(--raio); background: var(--superficie); }
 .pergunta-rapida[hidden] { display: none; }
 .pergunta-rapida:focus-within { border-color: var(--foco); box-shadow: 0 0 0 1px var(--foco); }
 .pergunta-campo { flex: 1; min-width: 0; padding: 10px 0; border: 0; background: none; outline: none; }
@@ -297,7 +299,7 @@ textarea.entrada { resize: vertical; min-height: 96px; }
 .secao-inicio { display: flex; flex-direction: column; gap: 6px; }
 .secao-cabeca .entrada { padding: 7px 10px; }
 .busca-agente { width: 200px; }
-.filtro-area { width: auto; }
+select.filtro-area { width: auto; }
 .secao-cabeca { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
 .lista-agentes { list-style: none; margin: 0; padding: 0; }
 .linha-agente { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: 4px 14px; align-items: center; padding: 14px 0; border-top: 1px solid var(--borda); }
@@ -801,3 +803,15 @@ table.tabela { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
 @media (max-width: 860px) { .so-mobile { display: inline-flex; } }
 
 @media (prefers-reduced-motion: reduce) { * { transition-duration: 0.01ms !important; } }
+
+/* Telas de toque: alvos de pelo menos 44 px (WCAG 2.5.5 e guias de iOS e Android). No desktop nada muda. */
+@media (pointer: coarse) {
+  .botao, .botao.pequeno, .chip, .entrada, select.entrada, .pergunta-campo, .pergunta-agente,
+  .alternador button, .filtro-segmentado button, .botao-sair, .logo { min-height: 44px; }
+  .botao-sair { min-width: 44px; }
+  .logo { padding-bottom: 0; align-items: center; }
+  .secao-cabeca a, .cartao-titulo a.texto-3 { display: inline-flex; align-items: center; min-height: 44px; }
+  summary { min-height: 44px; display: flex; align-items: center; }
+  .ferramenta-item input[type="checkbox"] { width: 24px; height: 24px; }
+}
+
