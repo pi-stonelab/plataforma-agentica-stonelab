@@ -6,6 +6,7 @@ from ferramentas import (
     dados_sinteticos,
     diretorio,
     email_smtp,
+    envio_automatico,
     leitura_de_terceiros,
     limite_de_envios,
     lojista,
@@ -96,6 +97,11 @@ class EnviarEmail(FerramentaComConfirmacao):
     }
 
     def montar(self, argumentos, usuario):
+        endereco = argumentos.get("endereco")
+        endereco_da_automacao = envio_automatico.endereco_da_automacao(endereco)
+        da_automacao = endereco_da_automacao != endereco  # o agente escreveu o marcador, não o endereço
+        if da_automacao:
+            argumentos = {**argumentos, "endereco": endereco_da_automacao}
         rota = envio_de_email.rota_da_pessoa(usuario.id_usuario)
         envio_de_email.exigir_pronta(rota, usuario.id_usuario)  # a forma escolhida não está pronta: nem a prévia sai
         limite_de_envios.exigir(usuario.id_usuario)  # no teto, a pessoa não revisa um e-mail que não sairia
@@ -118,6 +124,8 @@ class EnviarEmail(FerramentaComConfirmacao):
             conteudo["dados_no_texto"] = _dados_no_texto(assunto, corpo)
         if tipo == ENDERECO and _pede_o_endereco_digitado(conteudo["dados_no_texto"], usuario):
             conteudo["endereco_a_digitar"] = destino["email"]
+        if da_automacao:  # o endereço fixado é só da interface: o modelo escreveu o marcador e não o vê de volta
+            conteudo["campos_so_da_interface"] = ["endereco_digitado"]
         previa = {
             **_previa_do_destino(destino),
             "enviado_por": envio_de_email.conta_exibivel(rota, usuario.id_usuario),
@@ -127,6 +135,13 @@ class EnviarEmail(FerramentaComConfirmacao):
         if tipo == ENDERECO:
             previa["destinatario_externo"] = True
         return conteudo, previa
+
+    def destino_do_envio(self, conteudo):
+        return conteudo["email"] if conteudo.get("tipo") == ENDERECO else None
+
+    def com_dado_sensivel(self, conteudo):
+        dados_no_texto = conteudo.get("dados_no_texto") or {}
+        return bool(dados_no_texto.get("mascarados") or dados_no_texto.get("lojistas"))
 
     def aviso_da_previa(self, conteudo=None):
         conteudo = conteudo or {}

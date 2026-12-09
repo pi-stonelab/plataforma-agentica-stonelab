@@ -7,6 +7,9 @@ os.environ["DATABASE_URL"] = "sqlite+pysqlite:///:memory:"
 os.environ["MOCK_DATABASE_URL"] = ""
 # A API sobe com o modelo em modo mock: nenhum teste chama o servidor do professor.
 os.environ["LLM_MODO"] = "mock"
+# O agendador de automações não liga sozinho nos testes: cada teste chama `rodar_uma_vez` com o relógio que quer.
+os.environ["AUTOMACOES_LIGADAS"] = "false"
+os.environ["AUTOMACOES_INTERVALO_SEGUNDOS"] = ""
 # Segredo do token só para os testes (o da máquina de quem desenvolve fica no .env).
 os.environ["JWT_SEGREDO"] = "segredo-dos-testes-nao-usar-fora-daqui"
 
@@ -100,4 +103,6 @@ def _destinos_de_registro_limpos():
 
 
 # A API de Conectores no ar (com banco e chave de cifra de teste), usada por mais de um arquivo de teste.
+# Os testes de automações usam o banco novo, o modelo roteirizado e a API com o agendador que roda na hora.
+from .apoio_automacoes import ambiente, banco, modelo_roteirizado  # noqa: F401
 from .apoio_conectores import api, api_sem_chave  # noqa: F401

@@ -1065,6 +1065,138 @@ def buscar_lojistas_por_nome(
     return {"itens": achados[:teto], "total": len(achados), "limite": teto}
 
 
+def _escopo_das_carteiras(consulta, carteiras: tuple[str, ...] | None):
+    """Restringe a consulta (que já junta `Lojista`) às carteiras do escopo; None = todas, tupla vazia = nenhuma."""
+    return consulta if carteiras is None else consulta.where(Lojista.carteira.in_(carteiras))
+
+
+def _pagina(sessao: Session, consulta, limite: int | None, pagina: int, formatar) -> dict:
+    """Como `_lista`, mas pulando as páginas anteriores: a página 1 é a primeira, de `limite` linhas."""
+    teto = _limite_efetivo(limite)
+    total = sessao.scalar(select(func.count()).select_from(consulta.order_by(None).subquery()))
+    linhas = sessao.execute(consulta.limit(teto).offset((max(1, int(pagina)) - 1) * teto)).all()
+    return {"itens": [formatar(linha) for linha in linhas], "total": total, "limite": teto}
+
+
+def listar_lojistas(
+    origem: Session | Engine,
+    carteiras: tuple[str, ...] | None = None,
+    situacao: str | None = None,
+    carteira: str | None = None,
+    uf: str | None = None,
+    limite: int | None = None,
+    pagina: int = 1,
+) -> dict:
+    """Lojistas do escopo (`carteiras`, None = todas), em ordem alfabética, com filtros opcionais e página.
+
+    O filtro `carteira` só afunila o escopo: pedir uma carteira de fora dele devolve lista vazia."""
+    falhas.verificar("cadastro")
+    consulta = select(
+        Lojista.codigo, Lojista.nome_fantasia, Lojista.cidade, Lojista.uf, Lojista.situacao, Lojista.carteira
+    ).order_by(Lojista.nome_fantasia, Lojista.codigo)
+    consulta = _escopo_das_carteiras(consulta, carteiras)
+    if situacao is not None:
+        consulta = consulta.where(Lojista.situacao == situacao)
+    if carteira is not None:
+        consulta = consulta.where(Lojista.carteira == carteira)
+    if uf is not None:
+        consulta = consulta.where(Lojista.uf == uf)
+    with _sessao_de(origem) as sessao:
+        return _pagina(sessao, consulta, limite, pagina, lambda linha: dict(linha._mapping))
+
+
+def contar_lojistas(origem: Session | Engine, carteiras: tuple[str, ...] | None = None) -> dict:
+    """Quantos lojistas há no escopo, no total e por situação, carteira e porte (só contagens, nenhum nome)."""
+    falhas.verificar("cadastro")
+    resumo: dict = {"total": 0, "por_situacao": {}, "por_carteira": {}, "por_porte": {}}
+    colunas = {"por_situacao": Lojista.situacao, "por_carteira": Lojista.carteira, "por_porte": Lojista.porte}
+    with _sessao_de(origem) as sessao:
+        for chave, coluna in colunas.items():
+            consulta = _escopo_das_carteiras(select(coluna, func.count()).group_by(coluna).order_by(coluna), carteiras)
+            resumo[chave] = {valor: int(quantidade) for valor, quantidade in sessao.execute(consulta)}
+        resumo["total"] = sum(resumo["por_situacao"].values())
+    return resumo
+
+
+def listar_chamados_abertos(
+    origem: Session | Engine,
+    carteiras: tuple[str, ...] | None = None,
+    prioridade: str | None = None,
+    categoria: str | None = None,
+    situacao: str | None = None,
+    somente_atrasados: bool = False,
+    limite: int | None = None,
+    pagina: int = 1,
+) -> dict:
+    """Chamados ainda não resolvidos dos lojistas do escopo, do prazo mais curto para o mais longo (os atrasados
+    primeiro). Sem o resumo nem as mensagens, que são texto livre do lojista."""
+    falhas.verificar("crm")
+    consulta = (
+        select(
+            Chamado.codigo, Chamado.protocolo, Chamado.id_lojista, Chamado.categoria, Chamado.prioridade,
+            Chamado.situacao, Chamado.id_responsavel, Chamado.aberto_em, Chamado.prazo_em,
+        )
+        .join(Lojista, Lojista.codigo == Chamado.id_lojista)
+        .where(Chamado.situacao.not_in(SITUACOES_RESOLVIDAS))
+        .order_by(Chamado.prazo_em, Chamado.codigo)
+    )
+    consulta = _escopo_das_carteiras(consulta, carteiras)
+    if prioridade is not None:
+        consulta = consulta.where(Chamado.prioridade == prioridade)
+    if categoria is not None:
+        consulta = consulta.where(Chamado.categoria == categoria)
+    if situacao is not None:
+        consulta = consulta.where(Chamado.situacao == situacao)
+    if somente_atrasados:
+        consulta = consulta.where(Chamado.prazo_em < regras.AGORA_DO_MOCK)
+
+    def formatar(linha) -> dict:
+        item = dict(linha._mapping)
+        item["dias_em_aberto"] = (regras.HOJE_DO_MOCK - item["aberto_em"].date()).days
+        item["prazo_estourado"] = item["prazo_em"] < regras.AGORA_DO_MOCK
+        item["aberto_em"] = _iso(item["aberto_em"])
+        item["prazo_em"] = _iso(item["prazo_em"])
+        return item
+
+    with _sessao_de(origem) as sessao:
+        return _pagina(sessao, consulta, limite, pagina, formatar)
+
+
+def listar_liquidacoes_com_falha(
+    origem: Session | Engine,
+    carteiras: tuple[str, ...] | None = None,
+    data_inicio: date | None = None,
+    data_fim: date | None = None,
+    limite: int | None = None,
+    pagina: int = 1,
+) -> dict:
+    """Liquidações que falharam ou foram devolvidas, dos lojistas do escopo, da mais recente para a mais antiga
+    (datas inclusivas). Cada uma diz o lojista, o valor e o motivo."""
+    falhas.verificar("core")
+    consulta = (
+        select(
+            Liquidacao.id, Liquidacao.id_lojista, Liquidacao.data, Liquidacao.valor_total_centavos,
+            Liquidacao.situacao, Liquidacao.motivo_falha,
+        )
+        .join(Lojista, Lojista.codigo == Liquidacao.id_lojista)
+        .where(Liquidacao.situacao.in_(("falhou", "devolvida")))
+        .order_by(Liquidacao.data.desc(), Liquidacao.id.desc())
+    )
+    consulta = _escopo_das_carteiras(consulta, carteiras)
+    if data_inicio is not None:
+        consulta = consulta.where(Liquidacao.data >= data_inicio)
+    if data_fim is not None:
+        consulta = consulta.where(Liquidacao.data <= data_fim)
+
+    def formatar(linha) -> dict:
+        item = dict(linha._mapping)
+        item["data"] = _iso(item["data"])
+        return item
+
+    with _sessao_de(origem) as sessao:
+        return _pagina(sessao, consulta, limite, pagina, formatar)
+
+
 def agenda_e_liquidacoes_por_dia(
     origem: Session | Engine, codigo: str, data_inicio: date, data_fim: date
 ) -> list[dict]:

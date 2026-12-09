@@ -40,15 +40,15 @@ Tudo abaixo desta linha o código descarta antes de entregar o texto ao agente.
   áreas.
 - `integracoes/` guarda uma pasta por sistema externo, com a descrição e a
   lista das ferramentas que o usam. O agente não lê essa pasta.
-- Situação hoje: 8 áreas e 67 ferramentas. Todas estão ativas: as de leitura e cálculo sobre os dados
-  sintéticos do mock (atendimento: `consultar_cliente`, `buscar_clientes`, `consultar_contatos_lojista`,
-  `listar_chamados_cliente`, `consultar_chamado`, `consultar_historico_contato`, `consultar_base_conhecimento`,
+- Situação hoje: 8 áreas e 72 ferramentas. Todas estão ativas: as de leitura e cálculo sobre os dados
+  sintéticos do mock (atendimento: `consultar_cliente`, `buscar_clientes`, `listar_clientes`, `resumir_carteira`,
+  `consultar_contatos_lojista`, `listar_chamados_cliente`, `listar_chamados_abertos`, `consultar_chamado`, `consultar_historico_contato`, `consultar_base_conhecimento`,
   `verificar_identidade_contato`, `resumir_satisfacao`; financeiro: `consultar_transacoes_cliente`,
-  `consultar_liquidacoes_cliente`, `consultar_agenda_recebiveis`, `consultar_saldo_agenda`, `conferir_liquidacoes`,
+  `consultar_liquidacoes_cliente`, `listar_liquidacoes_com_falha`, `consultar_agenda_recebiveis`, `consultar_saldo_agenda`, `conferir_liquidacoes`,
   `listar_contestacoes_cliente`, `consultar_taxa_contestacao_cliente`, `listar_faturas_em_atraso`, `listar_acordos`,
   `calcular_multa_atraso`, `calcular_parcelas`, `simular_antecipacao`; dados e indicadores: `resumir_receita_periodo`,
   `resumir_volume_chamados`, `consultar_taxa_contestacao_mensal`, `calcular_roi` e as quatro do dicionário;
-  plataforma: `solicitar_ferramenta_ausente`), as escritas em duas fases sobre o mock (atendimento: `abrir_chamado`,
+  plataforma: `solicitar_ferramenta_ausente`; `criar_automacao` é do back-end: entra em todo agente, em duas fases), as escritas em duas fases sobre o mock (atendimento: `abrir_chamado`,
   `adicionar_nota_chamado`, `atualizar_situacao_chamado`, `registrar_pedido_antecipacao`; financeiro:
   `executar_antecipacao`, `reprocessar_liquidacao`, `registrar_acordo`, `aprovar_acordo`, `retirar_acordo`,
   `registrar_defesa_chargeback`), mais a fila `listar_meus_chamados` (atendimento, leitura), as de comunicação e chamados

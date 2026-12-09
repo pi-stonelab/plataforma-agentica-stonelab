@@ -1,6 +1,7 @@
 // Peças reaproveitadas entre telas.
 import { h, formatar } from "../util.js";
 import { icone } from "../icones.js";
+import { cartaoConfirmacao } from "./cartaoConfirmacao.js";
 
 export function carregando(texto = "Carregando…") {
   return h("div", { class: "carregando", role: "status" }, h("span", { class: "girando" }), texto);
@@ -82,4 +83,30 @@ export function textoUso(uso) {
   if (!uso) return null;
   const tokens = (uso.tokens_entrada || 0) + (uso.tokens_saida || 0);
   return `${formatar.numero(tokens)} tokens · ${formatar.ms(uso.latencia_ms || 0)} · ${formatar.moeda(uso.custo || 0)} (simulado)`;
+}
+
+// ---------- Pendências das automações ("Aguardando você") ----------
+const TEXTO_DA_PENDENCIA = {
+  pergunta: "Tem uma pergunta para você",
+  confirmacao: "Tem uma prévia esperando a sua confirmação",
+};
+
+/** Itens de `GET /automacoes/pendencias`, do mais antigo para o mais novo. Cada um abre a conversa da execução.
+ *  Com `aoDecidir(resposta, cartao, aprovou)`, a prévia aparece ali mesmo com os botões de enviar e descartar. */
+export function listaPendencias(itens, { aoDecidir = null } = {}) {
+  return h("ul", { class: "lista-pendencias" }, itens.map((p) => {
+    const comCartao = Boolean(aoDecidir && p.tipo === "confirmacao" && p.confirmacao);
+    return h("li", { class: `pendencia ${comCartao ? "com-cartao" : ""}` },
+      h("span", { class: "ponto-pendencia", "aria-hidden": "true" }, icone(p.tipo === "confirmacao" ? "cadeado" : "pergunta")),
+      h("div", { class: "textos" },
+        h("strong", {}, p.automacao_nome),
+        h("div", { class: "texto-3" }, `${TEXTO_DA_PENDENCIA[p.tipo] ?? TEXTO_DA_PENDENCIA.pergunta} · ${formatar.relativo(p.desde)}`),
+        comCartao ? cartaoConfirmacao(p.confirmacao, { id: p.conversa_id }, aoDecidir) : null,
+      ),
+      h("a", {
+        class: `botao pequeno ${comCartao ? "" : "primario"}`, href: `#/chat/${p.conversa_id}`,
+        "aria-label": `${comCartao ? "Abrir a conversa" : "Responder"}: ${p.automacao_nome}`,
+      }, comCartao ? "Abrir conversa" : "Responder"),
+    );
+  }));
 }

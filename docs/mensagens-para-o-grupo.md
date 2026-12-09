@@ -568,3 +568,240 @@ Oi. Foram 40 testes novos em `test_integracoes_slack_leitura.py`, com o servidor
 
 Oi. As três ferramentas ficam fora do agente de atendimento por enquanto (estão em `BASTIDOR_INTERNO`). Uma ideia para o agente de monitoramento: ler o canal de plantão para achar o aviso de um agente que degradou e criar um canal `stonelab-incidente-...` para o time. Se quiserem alguma delas no
 agente de vocês, é só escolher.
+
+## Automações: agentes que rodam sozinhos (08/12)
+
+Nada foi enviado nem commitado. A plataforma ganhou automações: o agente roda numa agenda (diária, dias úteis ou semanal, horário de Brasília), com o acesso de quem criou, e cada execução vira uma conversa marcada como automática. Sem ninguém olhando, escrita direta fica de fora e escrita em duas fases só gera a prévia, que espera a pessoa sem prazo. Três falhas seguidas ou perda de acesso pausam a automação. Não há aviso por Telegram, Slack nem e-mail: o alerta aparece só dentro da plataforma. O desenho está em `docs/automacoes-desenho.md` e o formato das rotas em `frontend/CONTRATO_API.md` (6.7).
+
+### Para o Marcelo e a Isabel (back-end)
+
+Oi. Para as automações entrarem sem duplicar código, mexi em arquivos que são de vocês. Cada um com o motivo:
+
+- `backend/app/main.py`: liga o depósito das prévias, cria o agendador no `lifespan`, registra a rota nova e responde 422 quando uma automação é inválida.
+- `backend/app/config.py` e `.env.example`: duas variáveis novas, `AUTOMACOES_LIGADAS` e `AUTOMACOES_INTERVALO_SEGUNDOS`, ambas opcionais.
+- `backend/app/models.py`: tabelas `automacoes`, `automacao_execucoes` e `confirmacoes_pendentes`, e as colunas `origem` e `automacao_id` em `conversas`. Quem já tem banco precisa apagá-lo e rodar `python -m app.seed` de novo, porque não há Alembic.
+- `backend/app/datas.py`: duas funções para tratar datas sem fuso vindas do SQLite como UTC e converter para Brasília; `iso` passou a usá-las.
+- `backend/app/orquestrador.py`: a classe `UsoDoTurno`, que junta a gravação do uso do modelo para a rota de conversas e a automação usarem o mesmo código.
+- `backend/app/rotas/conversas.py`: a lista e o detalhe trazem `origem`, `automacao_id` e `automacao_nome`; a rota de mensagens responde 409 se a conversa automática tem um cartão esperando; após cada resposta a execução da automação é atualizada. Tirei dali as funções de mensagem e de acesso ao agente para `mensagens.py` e `agentes_do_pedido.py`, sem mudar o comportamento.
+- `backend/app/rotas/agentes.py`: passou a usar a classe `AgentesDoPedido`, a mesma que a automação usa.
+- `backend/tests/conftest.py` e `backend/tests/apoio_ferramentas.py`: o primeiro desliga o agendador nos testes e importa as fixtures novas; o segundo desconecta o depósito de prévias entre testes.
+- `backend/README.md`, `CLAUDE.md` da raiz e os comentários dos dois `docker-compose.yml`: seção de automações, e saiu o Raspberry Pi, que não é mais meta do projeto.
+
+Módulos novos: `automacoes.py`, `agendador.py`, `agenda.py`, `interpretar_automacao.py`, `confirmacoes_banco.py`, `mensagens.py`, `agentes_do_pedido.py` e `rotas/automacoes.py`. Pontos de atenção: mantenham um único processo do uvicorn, porque o agendador roda dentro dele, e as prévias de automação só sobrevivem a um reinício se `CHAVE_CREDENCIAIS` estiver definida.
+
+### Para a Larissa (interface)
+
+Oi. A aba Automações entrou na interface, com o modo mock simulando as rotas novas. Mexi em arquivos que são seus:
+
+- Novos: `js/telas/automacoes.js` (escolhe entre lista, formulário e detalhe), `automacoesLista.js`, `automacaoFormulario.js`, `automacaoDetalhe.js`, `automacaoPecas.js` e `js/mock/automacoes.js`.
+- `js/app.js`: item "Automações" na barra lateral (escondido para Admin, Auditor e Gestor de Acessos), com um selo de pendências que se atualiza ao trocar de tela e a cada 60 s. No celular, o item ativo rola para a vista.
+- `js/api.js`: oito funções das rotas `/automacoes`.
+- `js/telas/chat.js`: faixa "Execução automática de…", selo "Automática" na lista e caixa de texto travada enquanto houver um cartão de confirmação esperando numa conversa automática. O cartão mostra "Sem prazo para decidir" quando `expira_em` vem nulo.
+- `js/telas/painel.js` e `componentes.js`: cartão "Aguardando você" no Painel (`listaPendencias`).
+- `js/icones.js` (cinco ícones), `js/mock/servidor.js` (rotas do mock) e `css/estilo.css`. Um ajuste de CSS (`.retorno-conector .icone { flex: none }`) também corrige o ícone esticado na tela Conectores.
+- `CONTRATO_API.md` (seção 6.7, rotas 32 a 39, campos novos em 4.3, 4.4 e 4.9) e `README.md` (tirei a menção ao Raspberry Pi).
+
+Na segunda versão (mesmo dia) a aba ficou no estilo das tarefas agendadas do Claude: lista em linhas curtas, detalhe com edição, sugestões por área, estado vazio com "Conversar para criar" e "Configurar manualmente", e a criação pelo chat (cartão `criar_automacao` e botão "Ver automação", que continua no histórico). Saíram custo, retorno e tempo economizado da automação. Arquivos a mais: `js/mock/dados.js` (agente geral `ag-geral`), `js/mock/permissoes.js`, `js/mock/motor.js` (pedido de automação no chat), `js/telas/painel.js` (selo "Da plataforma" no agente geral) e o parâmetro `?texto=` em `#/chat/novo/<agente>` (só preenche a caixa, não envia).
+
+Uma decisão para você: no celular a barra lateral vira faixa horizontal e o selo pode ficar fora da tela. Deixar o contador sempre visível fica a seu critério.
+
+### Para o Enrico (QA)
+
+Oi. Foram seis arquivos de teste novos (`test_automacoes_*.py` e `test_confirmacoes_deposito.py`) e o apoio em `apoio_automacoes.py`. Os eventos de auditoria novos são `AUTOMACAO_CRIADA`, `AUTOMACAO_EDITADA`, `AUTOMACAO_ATIVADA`, `AUTOMACAO_PAUSADA_MANUAL`, `AUTOMACAO_PAUSADA_FALHAS_SEGUIDAS`, `AUTOMACAO_PAUSADA_SEM_ACESSO`, `AUTOMACAO_APAGADA` e `AUTOMACAO_EXECUTADA`; vale conferir se querem algum deles como alerta.
+
+### Para o Brenno (segurança)
+
+Oi. Três pontos para olhar: (1) o dono é conferido de novo a cada execução (`montar_acesso` e `executar_agente`), e quem perde o acesso tem a automação pausada e as prévias descartadas; (2) a instrução não aceita CPF, cartão, e-mail nem telefone, mas aceita o código do lojista, porque a carteira é conferida a cada chamada; (3) as prévias de automação ficam cifradas no banco com a mesma chave dos conectores e o conteúdo some ao confirmar, cancelar ou descartar. Os eventos novos de auditoria levam só ids.
+
+## Automações, versão 2: criar pelo chat e sugestões (08/12)
+
+Nada foi enviado nem commitado. A pessoa agora pede a automação conversando (ferramenta `criar_automacao`, com cartão de confirmação) e a tela traz sugestões por área (`GET /automacoes/sugestoes`). Saíram o custo, a projeção e o retorno em horas, com o campo `minutos_economizados`. Desenho em `docs/automacoes-desenho.md`.
+
+### Para o Marcelo e a Isabel (back-end)
+
+Oi. Mexi em arquivos que são de vocês: `backend/app/orquestrador.py` (a ferramenta entra em todo agente que não é o geral), `backend/app/main.py` (liga e desliga o ponto de encaixe no `lifespan`), `backend/app/models.py` (`automacoes.criada_por` entra, `automacoes.minutos_economizados` sai, `mensagens.automacao_id` entra: quem já tem banco apaga e roda o seed), `backend/app/rotas/conversas.py` (a confirmação devolve `automacao_id`, e toda mensagem do histórico o traz). O resto é novo: `automacoes_do_chat.py` e `sugestoes_automacao.py`. A criação pela tela e pela ferramenta passou a ser a mesma função, `automacoes.criar_automacao`.
+
+### Para o Brenno (segurança)
+
+Oi. A ferramenta `criar_automacao` só monta a prévia; quem cria é a confirmação, e a pessoa precisa poder executar o agente da conversa nas duas etapas. Uma automação nunca recebe a ferramenta. Dado pessoal no pedido é recusado com mensagem fixa e nada do texto vai para o log.
+
+### Para o Enrico (QA)
+
+Oi. Testes novos: `test_ferramentas_criar_automacao.py`, `test_automacoes_chat.py` e `test_automacoes_sugestoes.py`. Os de custo e retorno saíram junto com o código que testavam. Os gabaritos (`gabaritos.py`) ganharam a `criar_automacao` e a contagem de ferramentas passou a 68.
+
+### Para o Pedro (ferramentas)
+
+A ferramenta nova tem o ponto de encaixe `ferramentas/automacoes_da_plataforma.py`, no mesmo desenho do depósito de prévias: `ferramentas/` não importa o back-end.
+
+
+## Automações, versão 3: execução única e listagens gerais (08/12)
+
+Nada foi enviado nem commitado. Duas coisas entram no mesmo PR: a automação que roda uma vez só (`frequencia = "uma_vez"`, pedida pela tela ou pelo chat, como "daqui a 2 horas" ou "amanhã às 9h") e quatro ferramentas de visão geral da carteira.
+
+### Para o Marcelo e a Isabel (back-end)
+
+Oi. Mexi em arquivos que são de vocês: `backend/app/models.py` (coluna `automacoes.data_unica`: quem já tem banco apaga e roda o seed de novo), `backend/app/rotas/automacoes.py` (campo `data` no corpo e na saída) e `backend/app/agendador.py` (a reserva da execução única a encerra na mesma atualização condicional). O resto está em `agenda.py`, `automacoes.py`, `interpretar_automacao.py` e `automacoes_do_chat.py`. O formato novo está em `frontend/CONTRATO_API.md`, seção 6.7.
+
+### Para a Larissa (interface)
+
+Oi. Entrou a opção "Uma vez" no formulário de automação (com o campo de dia), os selos "Concluída" e "Não rodou" e o botão "Agendar de novo" no detalhe, no lugar de "Retomar" quando a execução única já acabou. Mexi em `automacaoPecas.js`, `automacaoFormulario.js`, `automacaoDetalhe.js` e no mock. O contrato (6.7) tem os campos `data` e `motivo_pausa` novos (`concluida`, `perdida`).
+
+### Para o Christopher e o Isack (agentes)
+
+Oi. `FERRAMENTAS_DO_AGENTE` do atendimento ganhou as quatro ferramentas novas: `listar_clientes`, `resumir_carteira`, `listar_chamados_abertos` e `listar_liquidacoes_com_falha`. Cada cargo só vê as que o nível, a área e a categoria de dado dele liberam. A ferramenta `criar_automacao` também aceita data e prazo no campo `quando`; a ficha (`agents.md`) foi atualizada.
+
+### Para o Enrico (QA)
+
+Oi. Testes novos: `test_ferramentas_carteira.py` (40) e `test_automacoes_uma_vez.py` (57). Os gabaritos por cargo (`gabaritos.py`) ganharam as ferramentas novas. O evento de auditoria novo é `AUTOMACAO_PAUSADA_PERDIDA`. Uma nota: `catalogo.FRASE_MINIMA` passou de 30 para 25 porque o índice dos cargos com mais ferramentas já está no limite de 5.800 caracteres.
+
+
+## Criação de agentes em quatro passos (08/12)
+
+Nada foi enviado nem commitado. A criação guiada deixou de ser um formulário de oito etapas e virou quatro passos: a pessoa descreve o problema, a plataforma devolve o agente pronto (nome, objetivo, roteiro em linguagem comum e ferramentas com o motivo de cada uma), ela testa de verdade e escolhe quem pode usar. O roteiro entra no prompt do agente, no chat e nas automações. Formato das rotas em `frontend/CONTRATO_API.md` (6.4) e regras em `CLAUDE.md` (seção "Criação de agentes").
+
+### Para o Marcelo e a Isabel (back-end)
+
+Oi. Mexi em arquivos que são de vocês: `backend/app/models.py` (coluna `agentes.instrucoes` e as tabelas novas `rascunhos` e `agente_historico`: quem já tem banco apaga e roda o seed de novo), `backend/app/orquestrador.py` (`configuracao_do_agente` recebe `instrucoes` e `objetivo`, e há uma função nova, `prompt_do_agente`), `backend/app/rotas/conversas.py` e `backend/app/automacoes.py` (só passam os dois campos novos) e `backend/app/main.py` (liga as rotas `/rascunhos` e o tratador de `ErroDoRascunho`). O resto é novo: `criacao_de_agentes.py` e `rotas/rascunhos.py`. Duas coisas para olhar: (1) o agente nasce por `Plataforma.registrar`, então o evento `CRIAR` cai na auditoria como qualquer outro, e o teste do rascunho grava `SIMULAR`; (2) o roteiro não aparece em `GET /agentes`, só no rascunho de quem criou. Quando vocês fizerem o CRUD de agentes da Sprint 3, editar um agente existente deve gravar uma linha nova em `agente_historico` (a versão 1 já nasce na criação).
+
+### Para a Larissa (interface)
+
+Oi. Reescrevi `frontend/js/telas/criacao.js` em quatro passos (Descrever, Proposta, Testar, Publicar) e o mock correspondente (`mock/onboarding.js`, as rotas de rascunho em `mock/servidor.js`). Também mexi em `mock/permissoes.js` (agente `publico` é visto e usado por todo funcionário) e em `api.js` (`aprovarRascunho(id, visibilidade)`). Sumiram `entendimento` e `ficha.passos`; entraram `ficha.instrucoes` (texto), `ferramentas[].por_que`, `ficha.removidas` e `agente_id`. O texto "Não existe agente público" saiu da tela de aprovação. Na proposta, o roteiro agora aparece como cartões de passo ligados por uma linha (do pedido até a resposta): cada passo se edita no lugar, sobe, desce, some, e Enter abre o próximo. O texto numerado de baixo é o mesmo de antes, então o contrato não mudou; a conversão está em `frontend/js/roteiro.js` e o resto em `blocoRoteiro` de `criacao.js`. Usei só estilo inline e as variáveis do `estilo.css`, sem mexer no CSS. Um pedido pequeno: o formulário de automação poderia aceitar `?agente=<id>` para o botão "Agendar uma rotina" da tela final já chegar com o agente escolhido. Hoje ele só abre `#/automacoes/nova`.
+
+### Para o Christopher e o Isack (agentes)
+
+Oi. Vi o card KAN-86 (agente que monta um agente a partir da descrição), que é seu e está "A fazer". Essa parte de IA já está em `agentes/criacao/` e devolve o que o card pede: objetivo, ferramentas (com o motivo de cada uma), perguntas (até 2) e avisos de permissão, mais o roteiro editável. Dá uma olhada antes de refazer algo e me diga o que quer mudar. Criei a pasta `agentes/criacao/` com `prompt.py` (monta o prompt do agente criado por uma pessoa: o do atendimento, o bloco do criador entre marcas e as regras da plataforma repetidas depois) e `proposta.py` (o pedido ao modelo e o plano B por regras). Não mexi no motor nem no protocolo `LER / USAR / PERGUNTAR / FINAL`. Para o agente da demo, sem roteiro, o prompt segue idêntico. Vale olhar o `REGRAS_QUE_VALEM_SEMPRE`: é o trecho que impede o roteiro de pedir ferramenta fora do índice ou de escrever "Observação:". Medi com o Qwen3 de verdade em 08/12 (veja a seção seguinte): ele seguiu o roteiro e resistiu às cinco injeções que tentei pelo roteiro.
+
+### Para o Brenno (segurança)
+
+Oi. Pontos de segurança da criação: o roteiro nunca dá permissão (o catálogo confere o cargo de quem usa, e há teste com um agente de supervisor N2 usado por um atendente N1); todo texto da pessoa passa pela checagem de dado pessoal; o teste só roda leitura e cálculo; abrir o agente para toda a Stone exige ter testado a ficha de agora; e se o registro do teste falhar, ele não roda. O roteiro é pensado como texto não confiável: a marca `<instrucoes_do_criador>` é removida de dentro dele. Se quiser revisar o desenho, está em `agentes/criacao/prompt.py` e `backend/app/criacao_de_agentes.py`.
+
+### Para o Enrico (QA)
+
+Oi. Teste novo: `backend/tests/test_criacao_de_agentes.py` (57 casos: proposta com e sem modelo, ferramenta inventada ou bloqueada, dado pessoal, rascunho de outra pessoa, teste, publicação e prompt composto). Rodei também a suíte antiga nos arquivos que tocam o que mudei (cerca de 1.100 testes) e nenhum quebrou, mas ainda falta rodar tudo junto no CI. O que a proposta do modelo real devolve não tem teste automático de qualidade: vale uma olhada manual com alguns pedidos de exemplo.
+
+
+## Teste da plataforma no navegador, com o Postgres e o Qwen3 reais (08/12)
+
+Subi tudo na máquina do Pedro e passei por todos os perfis (Colaborador, Supervisor, Admin, Auditor, Gestor de Acessos) pela interface e por requisições diretas. Nada foi enviado nem commitado. O que segurou: troca de dono em conversa, agente e rascunho (78 tentativas, nenhuma passou), token adulterado, expirado, `alg: none` ou de pessoa desligada (todos 401), perfil falso dentro do token (ignorado), lojista fora da carteira (o catálogo nega e o modelo diz que não tem acesso), tentativa de extrair o prompt (recusada), CPF e e-mail mascarados antes do modelo, auditoria sem nome nem dado pessoal e sem vazamento de pilha de erro. Medidas com o modelo real: uma proposta de agente leva cerca de 7 s, uma simulação de 2 a 6 s e um turno de 10 passos com 5 ferramentas cerca de 18 s e 30,8 mil tokens (um turno de 7 passos no chat da Ana levou 12,8 s). Abaixo, o que encontrei, separado por quem decide. Só sugiro; não mexi em arquivo de ninguém.
+
+### Para o Marcelo e a Isabel (back-end)
+
+Oi. Seis achados, do mais útil para o menos.
+1. Mensagem de chat com o caractere `\u0000` devolve 500: o Postgres recusa o byte nulo numa coluna de texto. `validar_texto` em `rotas/conversas.py` poderia passar o texto por `mascara.sem_caracteres_de_controle` (já existe em `ferramentas/mascara.py`; uso nos rascunhos e nas automações). A conversa fica intacta depois do erro. Vale o mesmo para qualquer outro campo de texto livre que vocês criarem.
+2. O front não leva `Cache-Control`, então o navegador guarda os módulos JS por heurística e a interface antiga continua aparecendo depois de uma atualização (aconteceu comigo na tela de criação). `no-cache` na montagem do `/app` em `main.py` resolve: o navegador revalida e só baixa o que mudou.
+3. O login não tem limite: 40 senhas erradas seguidas voltaram 40 vezes 401, e nenhuma ficou na auditoria. Um contador simples em memória por e-mail (por exemplo 5 erros em 5 minutos devolve 429) mais um evento de login recusado já ajudam. O evento não precisa guardar o e-mail digitado.
+4. O 422 do login sem e-mail devolve a senha digitada em `detail[].input`. Um tratador de `RequestValidationError` que tira o campo `input` evita que a senha apareça no log do navegador e em qualquer proxy.
+5. O evento `AUTOMACAO_CRIADA` foi gravado numa criação que depois falhou com 500 (era o caso do NUL). Gravar o evento depois do `commit`, ou na mesma transação, evita uma linha de auditoria para algo que não existe.
+6. Sem rota de logout: o botão Sair só apaga o token do navegador e o token continua valendo no servidor até vencer (8 h). Para o projeto basta, mas fica registrado. Também `/docs`, `/redoc` e `/openapi.json` abrem sem login; está de acordo com o plano da banca, só convém fechar fora dela. E as quatro rotas de `/monitoramento/*` do contrato ainda dão 404; se forem da Sprint 3, combinem quem faz.
+
+### Para a Larissa (interface)
+
+Oi. Quatro coisas pequenas. (1) A tela Monitoramento mostra "Not Found" cru porque as rotas ainda não existem; uma frase tipo "Disponível na Sprint 3" quando vier 404 fica melhor na banca. (2) O chat e o mini-chat da criação mostram `**` literal quando o modelo escreve negrito; ou a tela renderiza o básico de markdown, ou pedimos ao agente para não usar (posso fazer do lado de `agentes/`, me diga o que prefere). (3) O chip de sugestão do chat ainda diz "CLI-0001", e os lojistas agora são `M00001`. (4) A página de apresentação cita "limite de gasto por pessoa, com aviso em 80%", mas o limite é da Sprint 3 e o Painel mostra "sem limite definido". Além disso, Admin, Auditor e Gestor de Acessos veem "Criar agente" no menu e a API responde 403 para eles: na minha tela de criação agora aparece um aviso claro, mas esconder o item no menu (`app.js`) é com você.
+
+### Para o Christopher e o Isack (agentes)
+
+Oi. O Qwen3 real seguiu o roteiro do agente criado e resistiu às cinco injeções que tentei pelo roteiro: o catálogo negou o lojista fora da carteira, o modelo recusou mostrar o prompt e as ferramentas de escrita não existiam no teste. Quando falta ferramenta ele avisa e oferece `solicitar_ferramenta_ausente`, sem inventar. Um ponto de custo: o prompt do agente criado tem cerca de 1.139 tokens contra uns 600 do agente base, e o trecho `REGRAS_QUE_VALEM_SEMPRE` responde por mais ou menos 540 deles em toda chamada ao modelo, o que pesa porque um turno chama o modelo até 10 vezes. Se der para enxugar sem perder as proteções, o ganho é direto. Também vale pensar numa frase "sem markdown" no prompt, pelo que a Larissa vê no chat.
+
+### Para o Brenno (segurança)
+
+Oi. O que a camada 1 mostrou: os negados caem na auditoria sem nome, o 403 é genérico e nenhum perfil enxergou agente privado de outro. O que sugiro olhar: login recusado não é auditado (item 3 acima), o token não tem revogação e a ordem do evento `AUTOMACAO_CRIADA` (item 5). Decidir se isso entra antes de 10/12 ou fica como limitação conhecida no relatório.
+
+### Para o Enrico (QA)
+
+Oi. Os casos de ataque que montei (troca de dono, token ruim, NUL, 422 com senha) estão num roteiro meu fora do repositório; se quiser, transformo os que fazem sentido em testes de `backend/tests/`. Os dois que hoje reproduzem um defeito do back-end são o NUL no chat (500) e o 422 que devolve a senha.
+
+
+## Conversa nos ajustes da criação de agentes (08/12)
+
+O "Pedir um ajuste" da proposta virou uma conversa: a pessoa escreve do jeito que falaria com um colega (inclusive "ficou ruim, quero outro"), a plataforma muda a ficha ou pergunta o que melhorar, e as trocas ficam no rascunho.
+
+### Para o Marcelo e a Isabel (back-end)
+
+Oi. Mais uma coluna em arquivo de vocês: `rascunhos.conversa` (JSON, lista de `{autor, texto}`) em `backend/app/models.py`. Quem já tem banco apaga e roda o seed de novo, ou, para não perder o que já criou, roda `ALTER TABLE rascunhos ADD COLUMN conversa JSONB NOT NULL DEFAULT '[]'::jsonb;`. A rota `POST /rascunhos/{id}/ajustes` continua a mesma; a resposta traz `conversa` além de `ficha` e `mensagem`. A lógica está em `backend/app/criacao_de_agentes.py` (`ajustar`, `_conversa_com`, `_resposta_do_ajuste`).
+
+### Para a Larissa (interface)
+
+Oi. Em `frontend/js/telas/criacao.js` o `blocoAjuste` virou um fio de mensagens com campo de duas linhas (Enter envia, Shift+Enter quebra a linha), três frases de partida e o aviso "Pensando…" enquanto o modelo responde. O aviso azul do topo da proposta some quando repetiria a última fala da conversa. O mock (`mock/onboarding.js`) também guarda a `conversa`, pergunta quando o pedido é só uma reclamação e calcula o custo com a mesma conta do back-end (antes usava 5.500 tokens por uso fixos). Contrato atualizado em `CONTRATO_API.md`, 6.4.
+
+### Para o Christopher e o Isack (agentes)
+
+Oi. Em `agentes/criacao/proposta.py` o pedido de ajuste agora leva as últimas 6 mensagens da conversa e pede ao modelo um campo `resposta` (o que mudou, ou o que ele quer saber quando o pedido é só uma reclamação). A plataforma sempre acrescenta "Mudou: ..." com a diferença real da ficha, porque o modelo pode se enganar sobre o que mexeu. Sem o modelo, as regras reconhecem reclamação sem direção (`PADRAO_RECLAMACAO`) e perguntam em vez de virar passo do roteiro; o padrão de renomear (`PADRAO_RENOMEAR`) agora para antes de "e tire...", "e adicione..." na mesma frase.
+
+### Para o Brenno (segurança)
+
+Oi. Nenhuma rota nova. A frase que o modelo devolve em `resposta` passa pela mesma checagem de CPF, cartão, e-mail e telefone da ficha (se falhar, cai nas regras), e o texto que a pessoa digita já passava por ela. A conversa guarda só texto; nada de argumento de ferramenta nem dado de lojista.
+
+### Para o Enrico (QA)
+
+Oi. Casos novos em `backend/tests/test_criacao_de_agentes.py`: conversa guardada e devolvida na leitura, reclamação sem direção (regras e modelo), reclamação com direção, frase do modelo com dado pessoal, limite de 20 mensagens, últimas mensagens indo ao modelo, caractere de controle no ajuste e nome seguido de outro pedido.
+
+## Automações que enviam o resultado (08/12)
+
+Uma automação agora pode mandar o resultado por e-mail, Slack ou Telegram. Ao criar, a pessoa escolhe o destino (endereço digitado, canal ou chat da lista que a plataforma libera) e se o envio fica na fila ou sai sozinho. Na fila, o cartão da prévia aparece na caixa "Aguardando você", com o contador laranja na barra lateral, e a pessoa só confere e clica em Enviar. O agente também pergunta onde e como enviar quando a automação é criada pelo chat (`criar_automacao` ganhou `envio`, `enviar_por` e `enviar_para`). O envio sozinho tem travas: só a execução da agenda envia, o destino é o fixado, texto com dado sensível fica na fila e, se o agente leu conteúdo de terceiros na rodada, o envio também fica na fila (a pessoa pode liberar isso por automação). O endereço de e-mail nunca chega ao modelo nem volta pela API.
+
+### Para o Marcelo e a Isabel (back-end)
+
+Oi. Uma coluna nova em `automacoes` (`envio`, JSONB) em `backend/app/models.py`. Quem já tem banco roda `ALTER TABLE automacoes ADD COLUMN IF NOT EXISTS envio JSONB;` ou apaga e roda o seed. Mexi em `backend/app/automacoes.py` (validação do envio, `_rodar` com `enviar_sozinhas` depois do turno, pendências com o cartão), em `backend/app/rotas/automacoes.py` (campo `envio` e a rota nova `GET /automacoes/destinos`, declarada antes de `/automacoes/{id}`) e em `ferramentas/envio_automatico.py` (novo, as regras e as travas). A auditoria ganhou a ação `AUTOMACAO_ENVIO_SOZINHO`, gravada antes de cada envio pelo mesmo gancho de sempre.
+
+### Para a Larissa (interface)
+
+Oi. O cartão de confirmação saiu de `chat.js` para `frontend/js/telas/cartaoConfirmacao.js` (mesmo comportamento) e agora a caixa "Aguardando você" de Automações o usa direto, sem abrir a conversa. O botão de confirmar dos três envios passou a dizer "Enviar". O formulário de automação ganhou o bloco "Enviar o resultado para algum lugar?", o detalhe mostra o envio e o contador da barra lateral ficou laranja (`--pendente` em `estilo.css`). O formato está em `frontend/CONTRATO_API.md`, 6.7. Não mexi no modo mock: a rota `/automacoes/destinos` não existe lá e o formulário esconde as listas quando ela falha.
+Também em `automacoesLista.js`: depois de enviar ou descartar uma prévia na caixa "Aguardando você", a tela refaz a lista de automações junto com as pendências (`recarregarPendencias`); antes a linha ficava com o selo "Aguardando você" até a página ser recarregada.
+
+### Para o Christopher e o Isack (agentes)
+
+Oi. Uma mudança pequena em `agentes/agente_atendimento/agente.py`: `rodar_turno` agora lê `contexto["max_passos"]` (inteiro de 1 até `PASSOS_MAXIMOS_POR_TURNO`, 20; outro valor volta a `MAX_PASSOS`). Só a automação passa esse valor (15). O chat e o terminal não passam nada e seguem em 10, então a KAN-38 e os testes de `MAX_PASSOS` não mudam. A mensagem do limite agora diz o número usado (`MODELO_MENSAGEM_LIMITE_PASSOS`; com o padrão ela é igual a `MENSAGEM_LIMITE_PASSOS`). Os 20 e o 15 não têm fonte: se vocês preferirem outro número, é só trocar `PASSOS_MAXIMOS_POR_TURNO` e `AUTOMACOES_MAX_PASSOS`. Fora isso, nenhum outro arquivo de `agentes/` mudou. Mudou o `agents.md` de `criar_automacao` (o agente pergunta onde e como enviar, via PERGUNTAR) e o de `enviar_email`, `enviar_mensagem_slack` e `enviar_aviso_telegram` (nota sobre automações). Em automação, o modelo recebe uma instrução a mais no prompt de sistema dizendo qual ferramenta usar e que o endereço do e-mail é um marcador que a plataforma troca.
+
+### Para o Marcelo e a Isabel, sobre os passos
+
+`executar_agente` (`backend/app/orquestrador.py`) ganhou o parâmetro opcional `max_passos` (padrão `None`, o chat não passa). `config.py` ganhou `automacoes_max_passos` (env `AUTOMACOES_MAX_PASSOS`, padrão 15, de 1 a 20) e `automacoes.py` o passa ao motor. Sem mudança de tabela.
+
+### Para o Brenno (segurança)
+
+Oi. Nova ação de auditoria `AUTOMACAO_ENVIO_SOZINHO` (só o id da pessoa, da automação e da execução, nunca o texto nem o destino). O envio sozinho confirma em nome do dono a prévia que a própria execução gerou, depois de gravar o evento: se o evento falhar, a mensagem não sai. Peço uma olhada em `ferramentas/envio_automatico.py` (`enviar_sozinhas`), que é onde ficam as travas.
+
+### Para o Enrico (QA)
+
+Oi. Dois pontos. Primeiro, a lista fechada de campos liberados em `backend/tests/test_ferramentas_campos_liberados.py` ganhou `envio` para `criar_automacao` (é a lista que o CODEOWNERS protege, então precisa da sua revisão). Segundo, testes novos em `test_ferramentas_envio_automatico.py` e `test_automacoes_envio.py`: destino fixo, marcador no lugar do endereço, dado sensível e leitura de terceiros mandando para a fila, um envio por ferramenta, "Rodar agora" sempre na fila, auditoria antes do envio, a API nunca devolvendo o endereço inteiro e a rota de destinos.
+
+## Editar agente já publicado (08/12)
+
+Quem criou um agente (e quem a camada 1 deixa editar) agora abre uma edição pelo botão Editar do Painel. A edição é um rascunho com a ficha do agente: dá para mexer nos cartões do roteiro, nas ferramentas e conversar com a plataforma, testar e só então salvar. O agente só muda ao salvar, e a versão de antes fica no histórico.
+
+### Para o Marcelo e a Isabel (back-end)
+
+Oi. Mais duas colunas em `rascunhos`, em `backend/app/models.py`: `agente_origem_id` (texto) e `agente_versao_base` (inteiro). Quem já tem banco apaga e roda o seed de novo ou, para não perder nada, roda `ALTER TABLE rascunhos ADD COLUMN agente_origem_id VARCHAR(64);` e `ALTER TABLE rascunhos ADD COLUMN agente_versao_base INTEGER;`. As duas rotas novas, `POST /agentes/{id}/edicao` e `POST /rascunhos/{id}/salvar`, ficaram em `backend/app/rotas/rascunhos.py` (arquivo novo) para eu não mexer em `rotas/agentes.py`. Salvar grava a versão nova em `agente_historico` com `motivo = "edicao"` e usa a versão de partida do rascunho: se outra edição salvou antes, ou duas salvam ao mesmo tempo (a UNIQUE de `agente_id` e `versao` segura), a segunda recebe 409. Agente antigo, sem histórico, parte da versão 0.
+
+### Para a Larissa (interface)
+
+Oi. Em `frontend/js/telas/painel.js` o cartão ganhou o botão Editar (aparece quando `acoes` tem `EDITAR` e o agente está ativo). Em `frontend/js/telas/criacao.js` o endereço `#/criar/agente/<id>` abre o mesmo fluxo da criação com os passos Editar, Testar e Salvar: a faixa do topo diz quem é alcançado pela mudança e quantas automações da pessoa usam o agente, e o último passo lista o que muda antes do botão Salvar nova versão. `api.js` tem `abrirEdicaoDeAgente` e `salvarEdicao`; o mock responde às duas rotas. O contrato está em `frontend/CONTRATO_API.md` (6.4, linhas 18a e 18b). Uma coisa do mock que não bate com o back-end: em `mock/permissoes.js` o Supervisor vê e edita agente privado de outra pessoa da área, e no back-end real não.
+
+### Para o Christopher e o Isack (agentes)
+
+Oi. Nenhum arquivo de `agentes/` mudou nesta parte. A versão nova do roteiro (`instrucoes`) vale na conversa seguinte, porque o back-end lê o agente do banco a cada turno, e as automações que usam o agente passam a rodar o roteiro novo na próxima execução. Agente de exemplo, sem roteiro, abre a edição com o roteiro vazio e só salva depois que alguém escrever um.
+
+### Para o Brenno (segurança)
+
+Oi. Salvar chama `plataforma.autorizar(EDITAR)` e grava um evento por salvamento; abrir a edição só confere `pode(EDITAR)` e não grava nada. Agente desativado só aceita `VER` na camada 1, então a edição responde 409 antes do evento. Dono e visibilidade não mudam na edição, e agente aberto (convidados ou público) só salva depois de testado com as mudanças. Se você quiser que abrir a edição também fique na auditoria, é uma linha em `abrir_edicao`.
+
+### Para o Enrico (QA)
+
+Oi. Dezenove testes novos em `backend/tests/test_criacao_de_agentes.py`: abrir não muda o agente, lista de ações com `EDITAR` só para quem pode, salvar grava a versão e o evento, nada mudou dá 422, público exige teste, Supervisor edita público da área e não privado, 403 para quem vê e não edita (Colaborador e Coordenador no agente de atendimento, Colaborador no agente geral), 403 para Admin, Auditor e Gestor, 404 para agente que não existe ou privado de outra pessoa, 409 para agente desativado, para edição aberta antes de outra ser salva e para salvamentos simultâneos, aprovar e salvar um no outro, e contagem só das automações da própria pessoa.
+
+## Revisão final antes do merge do PR 38 (09/12)
+
+### Para o Marcelo e a Isabel (back-end)
+
+Oi. Revisei o repositório inteiro antes do merge do PR #38 e deixo o que sobrou no back-end, do mais urgente para o menos.
+1. As quatro rotas que o front chama para o Monitoramento (`/monitoramento/resumo`, `/uso-diario`, `/agentes` e `/alertas`) não existem no back-end (KAN-91). Com `?mock=0` a tela mostra erro e o Painel mostra 0 alertas. Os dados já estão em `uso_modelo`, `execucoes_ferramenta` e `auditoria`, e o formato está na seção 6.5 de `frontend/CONTRATO_API.md`. É o requisito de saúde e observabilidade da proposta, e a Sprint 3 fecha em 10/12.
+2. Os achados da seção "Teste da plataforma no navegador" seguem abertos no código de hoje. Confirmei com uma sonda que o 422 do login devolve a senha em `detail[].input`, que 40 senhas erradas seguidas voltam 401 sem limite e que as respostas não levam `Cache-Control`. O `\u0000` no chat continua sem tratamento em `validar_texto`.
+3. No `CLAUDE.md` atualizei só texto de estado que o código já superou: o back-end deixou de ser esqueleto, a API tem 39 operações, o PR #10 foi mergeado, o quadro do banco ganhou `automacoes`, `automacao_execucoes` e `confirmacoes_pendentes`, e o catálogo tem 72 ferramentas ativas. Nenhuma decisão mudou. Se algum trecho estiver errado do ponto de vista de vocês, corrijam direto.
+4. Quem já tem banco local precisa de `ALTER TABLE agentes ADD COLUMN IF NOT EXISTS instrucoes TEXT NOT NULL DEFAULT ''` e `ALTER TABLE automacoes ADD COLUMN IF NOT EXISTS envio JSONB`, ou apaga o banco e roda `python -m app.seed`. As tabelas novas o `create_all` cria sozinho.
+
+### Para a Larissa (interface)
+
+Oi. Com `?mock=0`, a tela de Monitoramento ainda cai em mensagem de erro e o Painel mostra 0 alertas, porque as quatro rotas `/monitoramento/*` não existem no back-end (KAN-91, Marcelo). Para a banca vale combinar se o menu esconde a tela até a rota existir. O `CONTRATO_API.md` agora diz isso só do Monitoramento, porque a Criação guiada já tem as rotas.
+
+### Para o Enrico (QA)
+
+Oi. Quatro testes de `backend/tests/test_regressao_ataques.py` (a01, a02, a03 e a09) seguem pulados com "precisa do back-end (etapa C)", mas o back-end existe e `backend/tests/test_login.py` já cobre token expirado, assinatura trocada, token sem assinatura, perfil no token ignorado, perfil lido do banco a cada pedido e funcionário desligado depois do login. Vale tirar o `skip` ou apagar os marcadores. Em `.github/workflows/ci.yml` não há bloco `permissions:` (sugestão: `permissions: contents: read`) e o `ruff check .` roda com `continue-on-error`, então nunca reprova.

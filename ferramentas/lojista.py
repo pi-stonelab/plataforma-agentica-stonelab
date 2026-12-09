@@ -23,6 +23,7 @@ from ferramentas.base import ErroFerramenta
 PADRAO_CODIGO = re.compile(r"M[0-9]{5}")
 PADRAO_CHAMADO = re.compile(r"CH[0-9]{6}")
 LIMITE_PADRAO = 20
+PAGINA_MAXIMA = 100
 TETO_CARACTERES_DA_MENSAGEM = 500  # E36: mensagem enorme não pode estourar o que o modelo recebe
 
 
@@ -67,6 +68,27 @@ def limite_pedido(argumentos, padrao=LIMITE_PADRAO, maximo=governanca.LIMITE_LIN
     if not 1 <= limite <= min(maximo, governanca.LIMITE_LINHAS):
         raise ErroFerramenta("parametro_invalido", f"O limite deve ficar entre 1 e {min(maximo, governanca.LIMITE_LINHAS)}.")
     return limite
+
+
+def pagina_pedida(argumentos):
+    """Página do pedido (1 se faltar): a primeira traz as primeiras linhas, e `truncado` diz se há outra."""
+    pagina = argumentos.get("pagina", 1)
+    if not 1 <= pagina <= PAGINA_MAXIMA:
+        raise ErroFerramenta("parametro_invalido", f"A página deve ficar entre 1 e {PAGINA_MAXIMA}.")
+    return pagina
+
+
+def opcao_pedida(argumentos, nome, opcoes):
+    """O filtro `nome` do pedido como está em `opcoes` (sem diferenciar maiúscula), ou None se faltar.
+
+    Valor fora da lista é parâmetro inválido e a mensagem diz as opções, para o modelo corrigir sozinho."""
+    pedido = argumentos.get(nome)
+    if pedido is None:
+        return None
+    for opcao in opcoes:
+        if opcao.lower() == pedido.strip().lower():
+            return opcao
+    raise ErroFerramenta("parametro_invalido", f"O {nome} deve ser um destes: {', '.join(opcoes)}.")
 
 
 def conferir_ordem_das_datas(data_inicio, data_fim):

@@ -1,22 +1,24 @@
 # ferramentas/ (frente 4: Pedro)
 
 Catálogo das ações que o agente pode pedir, a regra de quem pode usar cada uma e a ligação com os dados da Stone
-simulada (`mock/`). Hoje são 67 ferramentas em 8 áreas, todas ativas. Ativa quer dizer com lógica no `func.py`: as de
+simulada (`mock/`). Hoje são 72 ferramentas em 8 áreas, todas ativas. Ativa quer dizer com lógica no `func.py`: as de
 integração externa (Jira, Slack, Telegram, e-mail, Google, Microsoft e anexos) só funcionam com a integração ligada no
 .env.
 
 Ativas:
-- atendimento: `consultar_cliente`, `buscar_clientes`, `consultar_contatos_lojista`, `listar_chamados_cliente`,
+- atendimento: `consultar_cliente`, `buscar_clientes`, `listar_clientes`, `resumir_carteira`, `consultar_contatos_lojista`,
+  `listar_chamados_cliente`, `listar_chamados_abertos`,
   `consultar_chamado`, `consultar_historico_contato`, `consultar_base_conhecimento`, `verificar_identidade_contato` e
   `resumir_satisfacao`;
-- financeiro: `consultar_transacoes_cliente`, `consultar_liquidacoes_cliente`, `consultar_agenda_recebiveis`,
+- financeiro: `consultar_transacoes_cliente`, `consultar_liquidacoes_cliente`, `listar_liquidacoes_com_falha`, `consultar_agenda_recebiveis`,
   `consultar_saldo_agenda`, `conferir_liquidacoes`, `listar_contestacoes_cliente`,
   `consultar_taxa_contestacao_cliente`, `listar_faturas_em_atraso`, `listar_acordos`, `calcular_multa_atraso`,
   `calcular_parcelas` e `simular_antecipacao`;
 - dados_e_indicadores: `resumir_receita_periodo`, `resumir_volume_chamados`, `consultar_taxa_contestacao_mensal`,
   `calcular_roi` e as quatro do dicionário (`buscar_conjuntos_dados`, `consultar_esquema_conjunto`,
   `consultar_responsavel_conjunto`, `consultar_linhagem_conjunto`);
-- consultas públicas e plataforma: `consultar_endereco_cep`, `consultar_cotacao_moeda` e `solicitar_ferramenta_ausente`;
+- consultas públicas e plataforma: `consultar_endereco_cep`, `consultar_cotacao_moeda`, `solicitar_ferramenta_ausente` e
+  `criar_automacao` (escrita em duas fases: monta a prévia de uma automação, ver "Criar automação pelo chat");
 - comunicação e chamados internos: `enviar_email`, `enviar_mensagem_slack`, `ler_mensagens_slack`, `reagir_mensagem_slack`, `criar_canal_slack`,
   `enviar_aviso_telegram`, `abrir_chamado_jira`,
   `comentar_chamado_jira`, `atribuir_chamado_jira` e `mudar_situacao_chamado_jira` (escrita em duas fases, ver "Escrita em
@@ -78,6 +80,9 @@ sozinho deixa desligado e afastado entrarem. Por isso a checagem mora em `direto
   violada vira `ErroFerramenta` com a mesma frase; banco fora do ar vira `ConnectionError` (nada gravado).
 - `diretorio.py`: `buscar_usuario(id)` monta o `Usuario` do funcionário pelo diretório do mock, e só se a situação for
   exatamente `ativo`. É o ponto único para o terminal e para o `montar_acesso` do back-end (decisão D11).
+- `automacoes_da_plataforma.py`: o ponto de encaixe da ferramenta `criar_automacao` (`ligar`, `desligar`, `interpretar`,
+  `criar`) e as mensagens e limites de texto dela. O back-end liga as duas funções no `lifespan`; sem elas a ferramenta
+  responde `integracao_indisponivel`. `ferramentas/` não importa o back-end.
 - `confirmacoes.py`: escrita em duas fases. `FerramentaComConfirmacao` (a classe-mãe), a fila de prévias e as funções
   que a interface chama: `pendentes`, `confirmar` e `cancelar`. Para o contrato do front (§4.9):
   `confirmacoes_da_execucao`, `confirmacao_para_interface` e `decidida`.
@@ -410,6 +415,41 @@ Regras que valem para qualquer ferramenta nova em duas fases:
   `governanca.ESCRITA_COM_CONFIRMACAO`, a linha dela em `gabaritos.FERRAMENTAS_DO_CARGO` e testes como os de
   `test_ferramentas_enviar_email.py` e `test_ferramentas_escritas_mock.py`.
 
+### Prévias de automação
+
+Uma automação roda sem ninguém olhando, então o back-end a executa dentro de `confirmacoes.com_origem("automacao")`
+(uma variável de contexto, porque o motor do agente não repassa a origem às ferramentas). Nesse caso:
+
+- `catalogo.ferramentas_para_automacao(nomes)` tira da lista as ferramentas de escrita que agem na hora e os nomes
+  desconhecidos. As de duas fases ficam, porque só montam a prévia.
+- A prévia não vence (`expira_em` é `None`) e conta num limite próprio (`LIMITE_POR_USUARIO_AUTOMACAO`, 50).
+- O pedido passa pelo depósito que o back-end liga com `ligar_deposito(deposito)`: `salvar` ao liberar a prévia,
+  `apagar` ao confirmar, cancelar ou descartar, `carregar` na subida. Sem depósito, a prévia fica só em memória.
+  Falha do depósito é falha fechada: a ferramenta responde `integracao_indisponivel` e nada fica pendente.
+- Ao confirmar, a linha do depósito sai antes da ação e volta se a ação falhar, para duas confirmações seguidas
+  nunca agirem duas vezes.
+- `descartar_da_execucao(execucao_ids, id_usuario)` cancela as prévias de uma execução (perda de acesso, automação
+  apagada ou execução que falhou). O registro de chamadas recebe "cancelada".
+- `mascara.contem_dado_pessoal(texto)` diz se um texto traz CPF, cartão, e-mail ou telefone. O back-end a usa para
+  recusar esses dados na instrução de uma automação. O código do lojista (`M00001`) passa.
+
+### Criar automação pelo chat
+
+`criar_automacao` (área `plataforma`, N1, todas as áreas, sem integração) deixa a pessoa pedir uma automação conversando:
+`pedido` (o que fazer), `quando` (a frase da agenda) e `nome` (opcional). É escrita em duas fases e só cria algo na
+confirmação.
+
+- `montar` recusa dado pessoal em qualquer parâmetro (`parametro_invalido`, mensagem fixa) e chama
+  `automacoes_da_plataforma.interpretar`, que lê a agenda por regras, como em `POST /automacoes/interpretar`. A prévia traz
+  Nome, Agente, Quando, O que faz e, se o texto não disse tudo, Deduzi (e o aviso "Confira a agenda"). O agente é o da
+  conversa (`contexto["agente_id"]`, posto pelo back-end), nunca um parâmetro.
+- `efetivar` chama `automacoes_da_plataforma.criar`, o mesmo serviço da rota `POST /automacoes`, então limite de 10 ativas,
+  acesso ao agente e validação são os de lá. Sem acesso: `permissao_negada` e a prévia sai da fila. O registro guarda o
+  `automacao_id` em `referencia_externa`.
+- Uma automação nunca recebe `criar_automacao` (`catalogo.NAO_RODAM_EM_AUTOMACAO`): automação criando automação não existe.
+- O `automacao_id` (`au_` e 32 hexadecimais) está em `mock.regras.FORMATO_DE_IDENTIFICADORES`, para a máscara não o
+  trocar por um código.
+
 ## Pendências entre frentes (marcadores)
 
 Quando o código depende de outra frente, deixe um marcador no ponto exato, num formato só:
@@ -453,9 +493,10 @@ linha num comentário. Exemplo entre crases, como os de cima, não conta.
 - E-mail e telefone digitados em texto livre não são mascarados (MED-4). Só CPF e cartão. Decisão de produto pendente.
 - Falso positivo aceito: qualquer número de 11 dígitos em texto (um celular) vira CPF mascarado.
 - Não existe `timeout_segundos` na ficha (divergência V7 com a KAN-69). O prazo é do turno do agente.
-- A fila de prévias (`confirmacoes.PEDIDOS`) fica em memória: reiniciar o processo
-  perde as prévias. Pelo SMTP não há limite de envios por hora: o freio é a confirmação humana e o limite de 5
-  prévias por pessoa. A tabela é do back-end (marcador em `confirmacoes.py`).
+- A fila de prévias (`confirmacoes.PEDIDOS`) fica em memória: reiniciar o processo perde as prévias do chat, que
+  valem 15 minutos. As de automação são guardadas pelo back-end, cifradas, e só sobrevivem ao reinício com
+  `CHAVE_CREDENCIAIS`. Pelo SMTP não há limite de envios por hora: o freio é a confirmação humana e o limite de 5
+  prévias por pessoa no chat (50 nas automações).
 - `REGISTROS` e a fila `PEDIDOS` de `solicitar_ferramenta_ausente` ficam em memória. A fila deveria ir uma vez
   por semana a um card único do Jira (decisão 12 do briefing, KAN-27). Hoje é só um marcador.
 - `governanca.Usuario` confia em `id_usuario` e `carteiras` de quem monta (BAIXO-8). O back-end monta com

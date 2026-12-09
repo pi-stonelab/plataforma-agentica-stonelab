@@ -1,15 +1,19 @@
 // Painel inicial: acesso aos agentes e às principais informações da plataforma (slide 9).
-// Rotas: GET /agentes, GET /conversas, GET /me (já carregado), GET /monitoramento/alertas.
+// Rotas: GET /agentes, GET /conversas, GET /me (já carregado), GET /monitoramento/alertas, GET /automacoes/pendencias.
 import { api } from "../api.js";
 import { h, formatar, ROTULOS } from "../util.js";
 import { icone } from "../icones.js";
-import { carregando, caixaErro, vazio, medidorGasto } from "./componentes.js";
+import { carregando, caixaErro, vazio, medidorGasto, listaPendencias } from "./componentes.js";
+import { usaAutomacoes } from "./automacoes.js";
+
+const PENDENCIAS_NO_PAINEL = 3;
 
 export function telaPainel({ usuario, ir }) {
   const ehGestor = usuario.perfil === "GestorDeAcessos";
   const primeiroNome = usuario.nome.split(" ")[0];
 
   const indicadores = h("div", { class: "grade colunas-4" });
+  const lugarDasPendencias = h("div", {});
   const listaAgentes = h("div", {}, carregando("Carregando agentes…"));
   const recentes = h("div", {}, carregando());
   const filtro = { area: "todas", busca: "" };
@@ -26,6 +30,7 @@ export function telaPainel({ usuario, ir }) {
       ehGestor ? null : h("a", { class: "botao destaque", href: "#/criar" }, icone("mais"), "Criar agente"),
     ),
     ehGestor ? painelGestor() : [
+      lugarDasPendencias,
       indicadores,
       h("section", { class: "cartao" },
         h("div", { class: "cartao-titulo" },
@@ -72,17 +77,33 @@ export function telaPainel({ usuario, ir }) {
     listaAgentes.replaceChildren(h("div", { class: "agentes" }, visiveis.map((a) => cartaoAgente(a, ir))));
   }
 
+  function desenharPendencias(pendencias) {
+    if (!pendencias?.total) return lugarDasPendencias.replaceChildren();
+    const restantes = pendencias.total - PENDENCIAS_NO_PAINEL;
+    lugarDasPendencias.replaceChildren(
+      h("section", { class: "cartao caixa-aguardando", "aria-labelledby": "titulo-aguardando-painel" },
+        h("div", { class: "cartao-titulo" },
+          h("h2", { id: "titulo-aguardando-painel" }, `Aguardando você (${pendencias.total})`),
+          h("a", { href: "#/automacoes", class: "texto-3" }, restantes > 0 ? `Ver todas (mais ${restantes})` : "Ver em Automações"),
+        ),
+        listaPendencias(pendencias.itens.slice(0, PENDENCIAS_NO_PAINEL)),
+      ),
+    );
+  }
+
   async function carregar() {
     if (ehGestor) return;
     const uso = usuario.uso_mes;
     try {
-      const [listaA, listaC, alertas] = await Promise.all([
+      const [listaA, listaC, alertas, pendencias] = await Promise.all([
         api.agentes(),
         api.conversas(),
         api.alertas().catch(() => []),
+        usaAutomacoes(usuario) ? api.pendenciasAutomacoes().catch(() => null) : null,
       ]);
       agentes = listaA;
       desenharAgentes();
+      desenharPendencias(pendencias);
 
       const fracao = uso?.limite ? uso.gasto / uso.limite : 0;
       indicadores.replaceChildren(
@@ -121,10 +142,14 @@ function cartaoIndicador(rotulo, valor, detalhe, tom = null) {
 }
 
 export function itemConversa(c, atual = null) {
+  const automatica = c.origem === "automacao";
   return h("a", { class: "item-conversa", href: `#/chat/${c.id}`, "aria-current": c.id === atual ? "page" : null },
-    h("span", { class: "agente-icone", style: { width: "34px", height: "34px", borderRadius: "10px" } }, icone("chat")),
+    h("span", { class: "agente-icone", style: { width: "34px", height: "34px", borderRadius: "10px" } }, icone(automatica ? "automacao" : "chat")),
     h("span", { style: { minWidth: 0, flex: 1 } },
-      h("div", { class: "titulo" }, c.titulo || "Nova conversa"),
+      h("div", { class: "titulo-conversa" },
+        h("span", { class: "titulo" }, c.titulo || "Nova conversa"),
+        automatica ? h("span", { class: "selo info" }, "Automática") : null,
+      ),
       h("div", { class: "texto-3" }, `${c.agente.nome} · ${formatar.relativo(c.atualizada_em)}`),
     ),
   );
@@ -133,14 +158,15 @@ export function itemConversa(c, atual = null) {
 function cartaoAgente(a, ir) {
   const podeExecutar = a.acoes.includes("EXECUTAR");
   const usaveis = a.ferramentas.length;
+  const daPlataforma = a.dono?.id === "plataforma"; // o agente geral: sem área e sem dono pessoa
   return h("article", { class: `cartao cartao-agente ${a.ativo ? "" : "inativo"}` },
     h("div", { class: "topo" },
       h("div", { class: "agente-icone" }, icone("robo")),
       h("div", { style: { minWidth: 0 } },
         h("h3", {}, a.nome),
         h("div", { class: "linha", style: { gap: "6px", marginTop: "4px" } },
-          h("span", { class: "selo" }, ROTULOS.area[a.area] ?? a.area),
-          h("span", { class: `selo ${a.relacao === "dono" ? "ok" : "info"}` }, ROTULOS.relacao[a.relacao] ?? a.relacao),
+          daPlataforma ? null : h("span", { class: "selo" }, ROTULOS.area[a.area] ?? a.area),
+          h("span", { class: `selo ${a.relacao === "dono" ? "ok" : "info"}` }, daPlataforma ? "Da plataforma" : ROTULOS.relacao[a.relacao] ?? a.relacao),
           a.ativo ? null : h("span", { class: "selo aviso" }, "Desativado"),
         ),
       ),
@@ -149,6 +175,9 @@ function cartaoAgente(a, ir) {
     h("div", { class: "rodape" },
       h("span", { class: "texto-3", title: a.ferramentas.join(", ") }, icone("ferramenta"), ` ${usaveis} ${usaveis === 1 ? "ferramenta" : "ferramentas"} · dono: ${a.dono.nome}`),
       h("span", { class: "espaco" }),
+      a.ativo && a.acoes.includes("EDITAR")
+        ? h("button", { class: "botao fantasma pequeno", type: "button", onclick: () => ir(`criar/agente/${a.id}`) }, icone("editar"), "Editar")
+        : null,
       podeExecutar
         ? h("button", { class: "botao primario pequeno", type: "button", onclick: () => ir(`chat/novo/${a.id}`) }, "Conversar")
         : h("span", { class: "texto-3" }, "Só consulta"),

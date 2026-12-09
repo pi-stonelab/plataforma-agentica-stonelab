@@ -6,6 +6,9 @@ CRM de atendimento da Stone simulada: lojistas, contatos, chamados e suas mensag
 
 - `atendimento/consultar_cliente` (leitura)
 - `atendimento/buscar_clientes` (leitura)
+- `atendimento/listar_clientes` (leitura)
+- `atendimento/resumir_carteira` (cálculo)
+- `atendimento/listar_chamados_abertos` (leitura)
 - `atendimento/listar_chamados_cliente` (leitura)
 - `atendimento/consultar_chamado` (leitura)
 - `atendimento/consultar_historico_contato` (leitura)

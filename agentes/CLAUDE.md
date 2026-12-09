@@ -52,6 +52,10 @@ roda um turno e devolve um `Turno(resposta, tipo, trajetoria, estado, motivo)`.
   `contexto["segundos_por_turno"]` (número positivo, finito e até `SEGUNDOS_MAXIMOS_POR_TURNO`, 1000 s, também sem fonte; outro valor volta ao padrão). Passou do prazo, o turno
   termina em `limite/tempo` e a resposta do modelo que chegou atrasada não vira ação. Os testes injetam um
   relógio (`relogio=` em `rodar_turno`), sem `sleep`.
+- Passos do turno: `MAX_PASSOS` (10, KAN-38) vale para o chat e o terminal. Quem roda sem ninguém esperando (as
+  automações) troca por turno com `contexto["max_passos"]` (inteiro de 1 até `PASSOS_MAXIMOS_POR_TURNO`, 20, sem
+  fonte; outro valor volta a 10). A repetição (3 iguais) e o prazo do turno continuam valendo. A mensagem do limite
+  diz o número usado (`MODELO_MENSAGEM_LIMITE_PASSOS`); com o padrão ela é `MENSAGEM_LIMITE_PASSOS`.
 - Modelo que falha: qualquer exceção do `chamar_modelo` (conexão, timeout) encerra o turno em
   `limite/modelo_indisponivel` com mensagem genérica. O log leva só o tipo da exceção, porque a mensagem de
   erro de rede costuma ter a URL do modelo, que nunca pode aparecer em log, trajetória ou resposta. Se a
@@ -147,3 +151,8 @@ simples, não uma nota de qualidade; os cenários usam a lista de 33 ferramentas
 chamada ainda não entram (dependem do `LLMClient` do back-end). Os testes usam modelos roteirizados e provam
 a medição, não o modelo.
 
+
+## `agentes/criacao/`: agentes criados por pessoas
+- `prompt.py`: `compor(base, nome, objetivo, instrucoes)` junta o prompt do atendimento, o roteiro de quem criou (entre as marcas `<instrucoes_do_criador>`, que o texto dele não consegue fechar) e `REGRAS_QUE_VALEM_SEMPRE`, repetidas depois. Sem roteiro, devolve o prompt de antes.
+- `proposta.py`: o pedido ao modelo (`pedido_ao_modelo`), a leitura do JSON que ele devolve (`ler_resposta`, que descarta ferramenta que não existe ou que a pessoa não usa) e o plano B por regras do catálogo (`por_regras`, `ajustar_por_regras`). Não importa o back-end.
+- O motor (`rodar_turno`) não mudou: o roteiro é só parte do `prompt_sistema`. O back-end o monta em `orquestrador.prompt_do_agente`.

@@ -224,6 +224,24 @@ def contar_mascarados(texto_mascarado):
     return {tipo: quantos for tipo, quantos in contagem.items() if quantos}
 
 
+# Caractere de controle (menos a quebra de linha e o tab) não é texto de ninguém, e o Postgres recusa o 0x00 numa coluna de texto.
+CARACTERES_DE_CONTROLE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def sem_caracteres_de_controle(texto):
+    """O texto sem os caracteres de controle. Todo texto que uma pessoa digita e a plataforma grava passa por aqui."""
+    return CARACTERES_DE_CONTROLE.sub("", texto)
+
+
+def contem_dado_pessoal(texto):
+    """True se o texto traz CPF, cartão, telefone, e-mail ou outro número que a máscara de `texto_externo` esconderia.
+
+    Serve a quem recebe texto escrito por uma pessoa e não pode guardá-lo com dado pessoal (a instrução de uma automação).
+    O código de lojista (`M00001`) não conta."""
+    normalizado = _normalizar(texto)
+    return _texto_externo(normalizado) != normalizado
+
+
 def mascarar_valor(tipo, valor):
     """Aplica a máscara `tipo` a um valor. Tipo desconhecido ou valor estranho: tudo mascarado."""
     if valor is None:

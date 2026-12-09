@@ -34,6 +34,13 @@ CAMPOS_DO_CADASTRO = (
     "data_entrada",
 )
 PAPEIS_CONTATO = modelos.PAPEIS_CONTATO  # as func.py não importam o mock direto
+SITUACOES_LOJISTA = modelos.SITUACOES_LOJISTA
+CARTEIRAS = modelos.CARTEIRAS
+PRIORIDADES = modelos.PRIORIDADES
+CATEGORIAS_DE_CHAMADO = modelos.CATEGORIAS_DE_CHAMADO
+SITUACOES_DE_CHAMADO_ABERTO = tuple(
+    situacao for situacao in modelos.SITUACOES_CHAMADO if situacao not in modelos.SITUACOES_RESOLVIDAS
+)
 HOJE_DO_MOCK = regras.HOJE_DO_MOCK  # o "hoje" de toda regra de data (nunca date.today())
 FALHAS_DE_INTEGRACAO = (SistemaIndisponivel, OperationalError, InterfaceError, TempoEsgotadoNoPool)
 _CONEXAO = {"engine": None}
@@ -565,6 +572,43 @@ def buscar_lojistas_por_nome(termo, carteiras, limite):
     """Lojistas com o termo no nome fantasia, só nas `carteiras` (None = todas): (lista, total)."""
     resposta = _ler(consultas.buscar_lojistas_por_nome, termo, carteiras, limite)
     return resposta["itens"], resposta["total"]
+
+
+def listar_lojistas(carteiras, situacao, carteira, uf, limite, pagina):
+    """Lojistas do escopo (`carteiras`, None = todas) com os filtros opcionais: (lista, total), em ordem alfabética."""
+    resposta = _ler(consultas.listar_lojistas, carteiras, situacao, carteira, uf, limite, pagina)
+    return resposta["itens"], resposta["total"]
+
+
+def contar_lojistas(carteiras):
+    """Quantos lojistas há no escopo: total e contagem por situação, carteira e porte."""
+    return _ler(consultas.contar_lojistas, carteiras)
+
+
+def listar_chamados_abertos(carteiras, prioridade, categoria, situacao, somente_atrasados, limite, pagina):
+    """Chamados não resolvidos do escopo, prazo mais curto primeiro: (lista, total). `carteiras` None = todas."""
+    resposta = _ler(
+        consultas.listar_chamados_abertos,
+        carteiras, prioridade, categoria, situacao, somente_atrasados, limite, pagina,
+    )
+    return resposta["itens"], resposta["total"]
+
+
+def listar_liquidacoes_com_falha(carteiras, data_inicio, data_fim, limite, pagina):
+    """Liquidações que falharam ou foram devolvidas no escopo, da mais recente à mais antiga: (lista, total)."""
+    resposta = _ler(consultas.listar_liquidacoes_com_falha, carteiras, data_inicio, data_fim, limite, pagina)
+    liquidacoes = [
+        {
+            "id_liquidacao": item["id"],
+            "id_cliente": item["id_lojista"],
+            "data": item["data"],
+            "valor": reais(item["valor_total_centavos"]),
+            "situacao": item["situacao"],
+            "motivo_falha": item["motivo_falha"],
+        }
+        for item in resposta["itens"]
+    ]
+    return liquidacoes, resposta["total"]
 
 
 def agenda_e_liquidacoes_por_dia(codigo, data_inicio, data_fim):

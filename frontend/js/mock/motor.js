@@ -92,6 +92,7 @@ const AVISO_DIGITAR_ENDERECO =
 
 // ---------- intenção do pedido ----------
 const INTENCOES = [
+  { ferramenta: "criar_automacao", teste: /automacao|automatiz|(toda|todo|todas as|todos os)\s+(segunda|terca|quarta|quinta|sexta|sabado|domingo|dia|semana|manha|tarde|noite)|diariamente|dias uteis|de segunda a sexta/ },
   { ferramenta: "enviar_email", teste: /(envi|mand|dispar).{0,40}e-?mail/ },
   { ferramenta: "listar_faturas_em_atraso", teste: /(list|quais|mostr).{0,25}faturas?/ },
   { ferramenta: "calcular_multa_atraso", teste: /multa|juros|atraso/ },
@@ -120,8 +121,10 @@ const GUARDRAILS = [
  * Roda um turno. Devolve { resposta, tipo, trajetoria, confirmacao, pendente, execucoes, uso }.
  * - pendente: estado guardado quando o agente PERGUNTA (o próximo turno continua dali).
  * - simulacao: true na etapa "Testar" da criação guiada; ferramentas de escrita não executam.
+ * - prepararAutomacao({ texto, anterior }): quem entende o pedido de `criar_automacao` (mock/automacoes.js). Devolve
+ *   { erro } | { pergunta, guardar } | { campos, argumentos, aviso }. Sem ela (nem a ferramenta na lista), o pedido não vira automação.
  */
-export function turno({ texto, usuario, u2, ferramentasDoAgente, pendente = null, simulacao = false, enviadoPor = "Conta da plataforma" }) {
+export function turno({ texto, usuario, u2, ferramentasDoAgente, pendente = null, simulacao = false, enviadoPor = "Conta da plataforma", prepararAutomacao = null }) {
   const trajetoria = [];
   const execucoes = [];
   const norm = semAcento(texto);
@@ -191,9 +194,18 @@ export function turno({ texto, usuario, u2, ferramentasDoAgente, pendente = null
     const r = usar("solicitar_ferramenta_ausente", { nome_sugerido: pendente.nome_sugerido, descricao: pendente.descricao });
     return fim(`Pedido registrado com o código ${r.dados?.id_pedido ?? "(indisponível)"}.`);
   }
-  const novaIntencao = INTENCOES.find((i) => i.teste.test(norm))?.ferramenta ?? null;
+  const podeCriarAutomacao = Boolean(prepararAutomacao) && ferramentasDoAgente.includes("criar_automacao");
+  const novaIntencao = INTENCOES.find((i) => i.teste.test(norm) && (i.ferramenta !== "criar_automacao" || podeCriarAutomacao))?.ferramenta ?? null;
+  // Resposta à pergunta de `criar_automacao` continua o pedido, mesmo que cite um assunto de outra ferramenta ("resumo dos chamados").
+  if (pendente?.ferramenta === "criar_automacao" && /\b(cancel|esquece|deixa (pra la|quieto)|nao quero)/.test(norm)) {
+    return fim("Tudo bem, não criei a automação.");
+  }
   // Continua a pergunta anterior só se a resposta trouxe o dado pedido; senão, é um pedido novo.
-  const trouxeDado = { calcular_multa_atraso: lerValor(texto) ?? lerDias(texto), consultar_endereco_cep: lerCep(texto) }[pendente?.ferramenta] ?? lerCliente(texto);
+  const trouxeDado = {
+    calcular_multa_atraso: lerValor(texto) ?? lerDias(texto),
+    consultar_endereco_cep: lerCep(texto),
+    criar_automacao: true,
+  }[pendente?.ferramenta] ?? lerCliente(texto);
   if (pendente?.tipo === "dados" && (trouxeDado != null || !novaIntencao) && (trouxeDado != null || texto.trim().length < 25)) {
     intencao = pendente.ferramenta;
     dados = { ...pendente.dados };
@@ -282,6 +294,22 @@ export function turno({ texto, usuario, u2, ferramentasDoAgente, pendente = null
       const e = r.dados;
       return fim(`${e.logradouro}, ${e.bairro}, ${e.cidade}/${e.uf} (CEP ${e.cep.replace(/(\d{5})(\d{3})/, "$1-$2")}).`);
     }
+    case "criar_automacao": {
+      const anterior = pendente?.tipo === "dados" && pendente.ferramenta === intencao ? pendente.dados : null;
+      const lida = prepararAutomacao({ texto, anterior });
+      if (lida.erro) return fim(lida.erro);
+      if (lida.pergunta) return fim(lida.pergunta, "pergunta", { pendente: { tipo: "dados", ferramenta: intencao, dados: lida.guardar } });
+      const confirmacao = {
+        id: `cf-${Date.now().toString(36)}`,
+        ferramenta: intencao,
+        titulo: "Criar automação",
+        campos: lida.campos,
+        argumentos: lida.argumentos,
+        situacao: "pendente",
+        aviso: lida.aviso,
+      };
+      return fim("Preparei a automação abaixo. Confira a agenda e confirme para eu criar.", "confirmacao", { confirmacao });
+    }
     case "enviar_email": {
       // Como no back-end: endereço digitado vira "destinatário externo" e só se confirma depois de conferido.
       const digitado = Boolean(dados.destinatario);
@@ -325,24 +353,45 @@ export function turno({ texto, usuario, u2, ferramentasDoAgente, pendente = null
   }
 }
 
-/** Resultado da confirmação de uma ação de escrita (Sprint 3). */
-export function confirmar({ confirmacao, aprovar, u2 }) {
+const TEXTOS_DA_CONFIRMACAO = {
+  enviar_email: {
+    cancelada: "Envio cancelado. Nada foi enviado.",
+    resumoCancelada: "envio cancelado pelo funcionário",
+    falha: (r) => `Não consegui enviar: ${r.mensagem}`,
+    pronta: (r, argumentos) => `E-mail enviado para ${argumentos.destinatario}.`,
+  },
+  criar_automacao: {
+    cancelada: "Tudo bem, não criei a automação.",
+    resumoCancelada: "criação cancelada pelo funcionário",
+    falha: (r) => `Não consegui criar a automação: ${r.mensagem}`,
+    pronta: (r) => `Pronto. A automação "${r.dados.nome}" vai rodar ${r.dados.agenda_texto.toLowerCase()}. Ela aparece em Automações.`,
+  },
+};
+
+/**
+ * Resultado da confirmação de uma ação de escrita (Sprint 3). `executarEscrita[ferramenta](argumentos)` assume a execução
+ * de quem precisa do estado do mock (hoje, `criar_automacao`) e devolve o mesmo formato de `executar`.
+ * `automacao_id` vem preenchido só quando a ação criou uma automação.
+ */
+export function confirmar({ confirmacao, aprovar, u2, executarEscrita = {} }) {
   const trajetoria = [];
   const execucoes = [];
+  const textos = TEXTOS_DA_CONFIRMACAO[confirmacao.ferramenta];
   if (!aprovar) {
-    trajetoria.push({ passo: 1, acao: "FINAL", alvo: "", resumo: "envio cancelado pelo funcionário", status: "ok", tipo_erro: null });
-    return { resposta: "Envio cancelado. Nada foi enviado.", tipo: "final", trajetoria, execucoes, uso: calcularUso(1) };
+    trajetoria.push({ passo: 1, acao: "FINAL", alvo: "", resumo: textos.resumoCancelada, status: "ok", tipo_erro: null });
+    return { resposta: textos.cancelada, tipo: "final", trajetoria, execucoes, uso: calcularUso(1), automacao_id: null };
   }
-  const r = executar(confirmacao.ferramenta, confirmacao.argumentos, u2);
+  const r = executarEscrita[confirmacao.ferramenta]?.(confirmacao.argumentos) ?? executar(confirmacao.ferramenta, confirmacao.argumentos, u2);
   execucoes.push({ ferramenta: confirmacao.ferramenta, status: r.status, tipo_erro: r.tipo_erro });
   trajetoria.push({ passo: 1, acao: "USAR", alvo: confirmacao.ferramenta, resumo: `'${confirmacao.ferramenta}' executada: ${r.tipo_erro || r.status}`, status: r.tipo_erro ? "erro" : "ok", tipo_erro: r.tipo_erro });
   trajetoria.push({ passo: 2, acao: "FINAL", alvo: "", resumo: "resposta final entregue", status: "ok", tipo_erro: null });
   return {
-    resposta: r.tipo_erro ? `Não consegui enviar: ${r.mensagem}` : `E-mail enviado para ${confirmacao.argumentos.destinatario}.`,
+    resposta: r.tipo_erro ? textos.falha(r) : textos.pronta(r, confirmacao.argumentos),
     tipo: "final",
     trajetoria,
     execucoes,
     uso: calcularUso(2),
+    automacao_id: confirmacao.ferramenta === "criar_automacao" && !r.tipo_erro ? r.dados.id : null,
   };
 }
 

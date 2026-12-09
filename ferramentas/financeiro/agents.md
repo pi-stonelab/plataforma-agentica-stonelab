@@ -21,9 +21,10 @@ usuário]
 ## Para quem mantém
 
 - Integrações da área: `sql`.
-- Ferramentas (18):
+- Ferramentas (19):
   - `consultar_transacoes_cliente` (leitura)
   - `consultar_liquidacoes_cliente` (leitura)
+  - `listar_liquidacoes_com_falha` (leitura; depósitos que falharam ou foram devolvidos em toda a carteira)
   - `consultar_agenda_recebiveis` (leitura)
   - `consultar_saldo_agenda` (leitura; só o saldo, é o que a cobrança vê da agenda)
   - `conferir_liquidacoes` (leitura)

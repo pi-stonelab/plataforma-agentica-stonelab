@@ -6,8 +6,17 @@ from datetime import UTC, datetime, timedelta, timezone
 BRASILIA = timezone(timedelta(hours=-3), "America/Sao_Paulo")
 
 
-def iso(momento: datetime) -> str:
-    """`2026-11-12T14:03:00-03:00`. O SQLite devolve sem fuso: ali o valor gravado é UTC."""
+def em_utc(momento: datetime) -> datetime:
+    """O SQLite devolve datas sem fuso: ali o valor gravado é UTC."""
     if momento.tzinfo is None:
-        momento = momento.replace(tzinfo=UTC)
-    return momento.astimezone(BRASILIA).isoformat(timespec="seconds")
+        return momento.replace(tzinfo=UTC)
+    return momento.astimezone(UTC)
+
+
+def em_brasilia(momento: datetime) -> datetime:
+    return em_utc(momento).astimezone(BRASILIA)
+
+
+def iso(momento: datetime) -> str:
+    """`2026-11-12T14:03:00-03:00`."""
+    return em_brasilia(momento).isoformat(timespec="seconds")

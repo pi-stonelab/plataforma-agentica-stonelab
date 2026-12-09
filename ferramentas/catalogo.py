@@ -6,6 +6,7 @@ from pathlib import Path
 from time import monotonic
 
 from ferramentas import dados_sinteticos, governanca, integracoes
+from ferramentas.automacoes_da_plataforma import FERRAMENTA_CRIAR_AUTOMACAO
 from ferramentas.base import montar_registro, resposta
 
 NOME_ARQUIVO_INSTRUCOES = "agents.md"
@@ -31,9 +32,11 @@ MOTIVO_PLANEJADA = "Ainda não disponível."
 LIMITE_DO_INDICE = 5800
 SECAO_FERRAMENTAS = "Ferramentas liberadas para você"
 FRASE_MAXIMA = 160  # frase inteira da ficha, quando o índice é pequeno (poucas ferramentas no agente)
-FRASE_MINIMA = 30  # abaixo disso a frase cortada não ajuda: o índice lista só `area/nome` e a área mostra as frases
+FRASE_MINIMA = 25  # abaixo disso a frase cortada não ajuda: o índice lista só `area/nome` e a área mostra as frases
 # Integrações com relógio próprio (`agora_real`): em modo real, "hoje" é o dia de verdade (Brasília).
 INTEGRACOES_COM_RELOGIO = ("apis_publicas", "email_leitura", "google_workspace", "microsoft_365")
+# Automação não cria automação: a pessoa é quem decide, na conversa, o que passa a rodar sozinho.
+NAO_RODAM_EM_AUTOMACAO = frozenset({FERRAMENTA_CRIAR_AUTOMACAO})
 FERRAMENTAS = {}
 
 
@@ -103,6 +106,30 @@ def _camada_bloqueio(nome, usuario, ferramentas_do_agente):
     if not ferramenta.esta_ativa():
         return "inativa"
     return "desligada" if _integracao_desligada(ferramenta) is not None else None
+
+
+def ferramentas_para_automacao(nomes):
+    """As `nomes` que uma automação pode usar sem ninguém olhando: leitura, cálculo e escrita em duas fases.
+
+    Escrita que age na hora (`age_ao_executar`) sai da lista; a em duas fases fica, porque só monta a prévia e a pessoa
+    confirma depois. Saem também as `NAO_RODAM_EM_AUTOMACAO` e o nome que o catálogo não conhece."""
+    fichas = (_buscar(nome) for nome in nomes)
+    return tuple(
+        ficha.nome
+        for ficha in fichas
+        if ficha is not None
+        and ficha.nome not in NAO_RODAM_EM_AUTOMACAO
+        and not (ficha.acesso == "escrita" and ficha.age_ao_executar)
+    )
+
+
+def ferramentas_para_simulacao(nomes):
+    """As `nomes` que o teste de um agente em criação pode usar: só leitura e cálculo.
+
+    Escrita fica de fora, mesmo a em duas fases: o teste não tem cartão de confirmação, e a
+    `solicitar_ferramenta_ausente` registraria um pedido de verdade. Sai também o nome que o catálogo não conhece."""
+    fichas = (_buscar(nome) for nome in nomes)
+    return tuple(ficha.nome for ficha in fichas if ficha is not None and ficha.acesso != "escrita")
 
 
 def ferramentas_liberadas(usuario, ferramentas_do_agente):

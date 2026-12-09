@@ -90,6 +90,22 @@ export const AGENTES = [
   },
 ];
 
+// Dono do agente geral (seguranca.DONO_PLATAFORMA): não é uma pessoa.
+export const DONO_DA_PLATAFORMA = "plataforma";
+
+// O agente geral (ag-geral no back-end): aberto a quem usa ferramentas, sem área, com o catálogo que o mock conhece.
+export const AGENTE_GERAL = {
+  id: "ag-geral",
+  nome: "Assistente Geral",
+  objetivo: "Responde dúvidas usando as ferramentas que o seu cargo libera.",
+  area: null,
+  dono: DONO_DA_PLATAFORMA,
+  convidados: [],
+  ferramentas: [...ATIVAS, "enviar_email"],
+  ativo: true,
+  criado_em: "2026-10-20T09:00:00-03:00",
+};
+
 // Ferramentas planejadas que o mock liga só para demonstrar a confirmação em duas etapas (Sprint 3).
 export const ATIVAS_SO_NO_MOCK = ["enviar_email"];
 

@@ -13,8 +13,8 @@ Prazos: **Sprint 2 em 19/11/2026** (demo ponta a ponta) e **Sprint 3 em 10/12/20
 | 2 Interface | Larissa | Consome nossa API (REST; SSE na Sprint 3) |
 | 3 Agentes e IA | Christopher, Isack | `agentes/` — runtime do agente, roda no mesmo processo do back-end |
 | 4 Ferramentas e Integrações | Pedro Henrique | `ferramentas/` (catálogo, classe `Ferramenta`, executor e fachada do mock) e `mock/` (a Stone simulada, banco sintético) |
-| 5 Back-end e Dados | Marcelo, Isabel | `backend/` (existe o esqueleto com `/health`; login, tabelas e rotas a fazer) |
-| 6 Segurança e Permissões | Brenno | `seguranca/` (PR #10) — perfis, acesso ao agente, guardrails e auditoria (KAN-62) |
+| 5 Back-end e Dados | Marcelo, Isabel | `backend/` (login, conversas, agentes, automações, criação de agentes, conectores, auditoria e `/health`; faltam as rotas de monitoramento, KAN-91) |
+| 6 Segurança e Permissões | Brenno | `seguranca/` (PR #10, mergeado em 12/11) — perfis, acesso ao agente, guardrails e auditoria (KAN-62) |
 | 7 QA | Enrico | Testes, alertas, revisão de PR |
 
 ## Princípio central (arquitetura KAN-31)
@@ -31,10 +31,10 @@ Interface ──REST──► API e login ─► Permissões ─► Orquestrador
 
 | Peça | Quem faz | Situação |
 | --- | --- | --- |
-| API e login, Permissões, Orquestrador, Registro, LLMClient | Back-end | a fazer |
+| API e login, Permissões, Orquestrador, Registro, LLMClient | Back-end | **existe**: `backend/app/` (`auth.py`, `permissoes.py`, `orquestrador.py`, `registro.py`, `llm_client.py` e `rotas/`) |
 | Runtime do agente | Frente 3 | **existe**: `agentes/agente_atendimento/agente.py` (motor) e `agentes/agente_geral/` |
 | Executor | Frente 4 | **existe**: `ferramentas/catalogo.py` + `ferramentas/base.py` |
-| Ferramentas (mocks) | Frente 4 | **existe**: 43 ferramentas em 8 áreas, 11 ativas, lendo o banco de `mock/` |
+| Ferramentas (mocks) | Frente 4 | **existe**: 72 ferramentas em 8 áreas, todas ativas, lendo o banco de `mock/` e, nos conectores, a conta de cada pessoa; as de escrita pedem confirmação em duas fases |
 
 ## O que já existe e como o back-end se liga
 - **`catalogo.executar(nome, args, usuario, ferramentas_do_agente, contexto)`**: confere se a ferramenta é do agente, depois `Ferramenta.executar()` confere nível, área e categoria de dado do cargo (**segunda checagem de permissão**), valida parâmetros, mascara a saída, grava o registro e devolve `{status, dados, mensagem, tipo_erro}`. **Não reescrever.**
@@ -55,10 +55,43 @@ O back-end guarda token, senha do SMTP próprio e chat do Telegram cifrados (`CH
 Rotas em `backend/app/rotas/conectores.py` (formato em `frontend/CONTRATO_API.md`, 6.6). `enviar_email` sai pela forma que a pessoa escolheu (conta da plataforma, SMTP próprio, Gmail ou Outlook) e,
 com endereço digitado, a confirmação exige `destinatario_conferido` (ou o endereço digitado de novo, se o texto leva dado sensível), e cada pessoa envia até 5 e-mails em 10 minutos. Admin e Auditor veem só a plataforma; Gestor de Acessos não usa conectores.
 
+## Automações
+Uma automação é um agente que roda sozinho numa agenda (diária, dias úteis, semanal ou uma vez só numa data marcada, horário de Brasília), com o acesso de quem a criou.
+Cada execução vira uma conversa com `origem = "automacao"`. Como ninguém acompanha, o dono é conferido de novo a cada execução, escrita direta fica de fora
+(`catalogo.ferramentas_para_automacao`) e escrita em duas fases só gera a prévia, que espera sem prazo até a pessoa decidir. Três falhas seguidas ou
+perda de acesso pausam a automação. Rotas em `backend/app/rotas/automacoes.py` (formato em `frontend/CONTRATO_API.md`, 6.7) e desenho em
+`docs/automacoes-desenho.md`. O agendador roda dentro do processo da API (`AUTOMACOES_LIGADAS`, `AUTOMACOES_INTERVALO_SEGUNDOS`; `AUTOMACOES_MAX_PASSOS` dá os passos de cada turno, 15 por padrão e
+até 20, enquanto o chat segue em 10), por isso mantenha um único
+processo do uvicorn. As prévias de automação só sobrevivem a um reinício com `CHAVE_CREDENCIAIS`. Sem aviso por conectores: o alerta fica dentro da plataforma.
+A pessoa também cria uma automação conversando: a ferramenta `criar_automacao` (escrita em duas fases, em todo agente; uma automação nunca a recebe)
+e a tela `POST /automacoes` usam o mesmo serviço, `automacoes.criar_automacao`. A confirmação devolve `automacao_id` e o histórico da conversa o
+guarda por mensagem. `GET /automacoes/sugestoes` traz de 3 a 6 pedidos prontos da área do cargo e `criada_por` diz se veio da `tela` ou do `chat`.
+Não há custo, projeção nem retorno por automação (o custo simulado fica em `uso_modelo`, do Monitoramento).
+Uma automação pode mandar o resultado por e-mail, Slack ou Telegram (`automacoes.envio`, regras em `ferramentas/envio_automatico.py`). O dono fixa o destino ao criar
+(endereço digitado, canal ou chat da lista de `GET /automacoes/destinos`) e escolhe: deixar na fila, com o cartão na caixa "Aguardando você" e o contador laranja na barra lateral
+para conferir e clicar em Enviar, ou enviar sozinho. O agente nunca vê o endereço: usa um marcador e a plataforma troca pelo endereço fixado na hora de montar a prévia. No envio
+sozinho valem as travas: só a execução da agenda envia ("Rodar agora" sempre deixa na fila), no máximo uma mensagem por ferramenta por execução, só para o destino fixado, texto com dado
+mascarado (e, no e-mail, código de lojista) fica na fila, e se o agente leu conteúdo de terceiros na execução (Gmail, Slack, Drive...) o envio também fica, a menos que o dono
+marque `liberar_texto_de_terceiros`. O evento `AUTOMACAO_ENVIO_SOZINHO` é gravado na auditoria antes de cada envio e, se a gravação falhar, nada sai.
+
+## Criação de agentes
+A pessoa descreve o problema e a plataforma devolve o agente pronto: nome, objetivo, um roteiro em linguagem comum (`instrucoes`, o "workflow" editável) e as ferramentas, cada uma com o motivo de ter entrado.
+Quatro passos na tela (`#/criar`; na proposta o roteiro aparece como cartões de passo que se editam, sobem, descem e somem, e `frontend/js/roteiro.js` converte de e para o texto numerado que o back-end guarda): descrever, proposta, testar de verdade e publicar (só eu ou todos os funcionários, com o risco em palavras e o custo estimado). As regras estão em `backend/app/criacao_de_agentes.py`
+e as rotas em `backend/app/rotas/rascunhos.py` (formato em `frontend/CONTRATO_API.md`, 6.4). Os ajustes são uma conversa ("Ajustar conversando"): cada troca fica em `rascunhos.conversa` (as últimas 20 mensagens), o modelo recebe as 6 mais recentes e um pedido vago ("ficou ruim") não muda a ficha, a plataforma pergunta o que melhorar.
+Um agente publicado também se edita: `POST /agentes/{id}/edicao` abre um rascunho com a ficha dele (`rascunhos.agente_origem_id`, `agente_versao_base`) e `POST /rascunhos/{id}/salvar` grava a versão nova em `agente_historico`, com `EDITAR` conferido por `autorizar` e a versão de partida checada (outra edição no meio dá 409). As duas rotas ficam em `rotas/rascunhos.py` e a tela usa o mesmo fluxo da criação (`#/criar/agente/<id>`).
+Quem escreve a proposta é o modelo (uma chamada de 60 s, uso em `uso_modelo`); sem ele, as regras do catálogo em
+`agentes/criacao/proposta.py` escrevem uma proposta mais simples, no mesmo formato. Pontos que não mudam:
+- O roteiro **nunca dá permissão**. O catálogo confere o cargo de quem usa o agente a cada chamada, e `agentes/criacao/prompt.py` repete as regras da plataforma depois do bloco do criador, sem deixar o texto dele fechar a marca.
+- Todo texto da pessoa passa pela checagem de dado pessoal (CPF, cartão, e-mail, telefone dão 422). O código de lojista (`M00001`) pode.
+- O teste (`POST /rascunhos/{id}/simulacao`) só roda leitura e cálculo (`catalogo.ferramentas_para_simulacao`), grava o evento `SIMULAR` e o registro de cada ferramenta, e falha fechado se o registro não grava.
+- Abrir o agente para todos exige ter testado a ficha de agora: qualquer mudança nela zera `testado`.
+- O agente nasce por `Plataforma.registrar` (evento `CRIAR`), com o mesmo prompt no chat e nas automações (`orquestrador.prompt_do_agente`). O agente da demo, sem `instrucoes`, segue com o prompt de antes.
+- Mudou tabela: apague o banco e rode o seed (`agentes.instrucoes`, `agente_historico` e `rascunhos` são novos).
+
 ## Modelo de acesso: duas camadas
 Perfil do usuário **vem do token JWT + banco**, nunca do corpo da requisição nem do prompt.
 
-### Camada 1: acesso ao agente (`seguranca/`, Brenno, PR #10 ainda em revisão)
+### Camada 1: acesso ao agente (`seguranca/`, Brenno, PR #10 mergeado em 12/11)
 | Perfil | Nível | Agentes |
 | --- | --- | --- |
 | `AdminGlobal` | 1 | opera sem ver conteúdo: pausa (deprecar) qualquer agente e vê só os não privados; nunca executa, edita nem convida |
@@ -94,7 +127,7 @@ O back-end monta, para a mesma pessoa, um `seguranca.Usuario` e, se o perfil usa
 ## Contrato de ferramenta (conforme `ferramentas/base.py`)
 Ficha (atributos de classe): `nome`, `area`, `acesso` (`leitura` / `escrita` / `calculo`), `integracoes`, `nivel_minimo`, `areas_permitidas`, `categorias_dados`, `sensibilidade` (`publica` / `interna` / `pessoal` / `sigilosa`), `conteudo_terceiros`, `status` (`ativa` / `inativa` / `planejada`), `parametros` (tipos `texto`, `inteiro`, `decimal`, `data`). Descrição para o modelo fica no `agents.md` de cada ferramenta.
 Retorno: `{status, dados, mensagem, tipo_erro}`. Tipos de erro: `parametro_invalido`, `permissao_negada`, `nao_encontrado`, `ferramenta_inexistente`, `ferramenta_inativa`, `integracao_indisponivel`, `erro_interno`.
-Ferramentas de escrita ficam inativas até existir confirmação em duas etapas (exceção: `solicitar_ferramenta_ausente`). Ativas hoje (11): `consultar_cliente`, `consultar_transacoes_cliente`, `calcular_multa_atraso`, `consultar_endereco_cep`, `solicitar_ferramenta_ausente`, `consultar_liquidacoes_cliente`, `listar_chamados_cliente`, `consultar_historico_contato`, `listar_faturas_em_atraso`, `calcular_parcelas` e `consultar_contatos_lojista`. As ferramentas não vão para o banco (D10).
+Ferramentas de escrita usam confirmação em duas fases (`ferramentas/confirmacoes.py`): o agente monta a prévia, a pessoa confirma e só então a escrita acontece (exceções: `solicitar_ferramenta_ausente` e `entregar_arquivo`). Hoje são 72 ferramentas, todas com `status` `ativa`, e `GET /ferramentas` devolve as fichas das que a pessoa pode usar. As ferramentas não vão para o banco (D10).
 
 ## Stack (simples de propósito)
 | Peça | Para que serve |
@@ -113,7 +146,7 @@ Decisões tomadas:
 - **Docker Compose:** `docker compose up -d` sobe só o Postgres; com `--profile app`, sobe também o back-end (`backend/Dockerfile`). No desenvolvimento ele pode rodar com `uvicorn` direto.
 - **SSE na Sprint 3.** Sprint 2 entrega REST com resposta completa + rastro. SSE virá com um evento por passo do agente.
 - **Fora de propósito:** Alembic (por ora), Keycloak, Redis/Celery, LiteLLM, Prometheus/Grafana. Observabilidade = logs + tabelas.
-- **Onde roda:** máquina pessoal primeiro; meta final Raspberry Pi 4. As imagens oficiais `python:3.11-slim` e `postgres:16-alpine` têm versão ARM64 (conferido). Nenhuma biblioteca pesada de IA no back-end.
+- **Onde roda:** na máquina de quem desenvolve e no Docker Compose. Nenhuma biblioteca pesada de IA no back-end.
 
 ## Modelo (LLM)
 - Servidor Ollama do professor atrás do **Cloudflare Access**: cabeçalhos `CF-Access-Client-Id` e `CF-Access-Client-Secret`, lidos do `.env`.
@@ -125,8 +158,10 @@ Decisões tomadas:
 | Tabela | Conteúdo |
 | --- | --- |
 | `usuarios` | id, nome, email, senha_hash, perfil (AdminGlobal/Supervisor/Colaborador/GestorDeAcessos), area, areas_extras (JSONB), carteira (JSONB) |
-| `agentes` | id, nome, objetivo, area (vazia no agente geral), dono_id, visibilidade (privado/convidados/publico), ferramentas (JSONB, só os nomes), ativo |
+| `agentes` | id, nome, objetivo, instrucoes (o roteiro de quem criou, texto comum), area (vazia no agente geral), dono_id, visibilidade (privado/convidados/publico), ferramentas (JSONB, só os nomes), ativo |
 | `agente_convidados` | agente, usuario |
+| `agente_historico` | agente, versao, autor, motivo, nome, objetivo, instrucoes, ferramentas (uma linha por versão; a versão 1 nasce na criação) |
+| `rascunhos` | id, dono, etapa (proposta/aprovado), descricao, perguntas, respostas, ficha (JSONB com nomes e textos), mensagem, testado, agente_id |
 | `auditoria` | quando, id_usuario, acao, alvo, permitido, execucao_id (eventos da `Plataforma`; só o id, nunca o nome) |
 | `conversas` | id, usuario, agente, criada_em |
 | `mensagens` | conversa, autor (usuario/agente), texto, tipo (final/pergunta), trajetoria (JSONB), criada_em |
@@ -135,16 +170,22 @@ Decisões tomadas:
 | `credenciais_externas` | id_usuario, servico, escopos (JSONB), expira_em, segredos (cifrados): a conta de cada pessoa ligada em Conectores |
 | `pedidos_oauth` | estado_resumo (hash do `state`), id_usuario, servico, escopos, verificador PKCE (cifrado), conta, criado_em, expira_em |
 | `preferencias_de_envio` | id_usuario, rota (por onde o `enviar_email` sai), atualizada_em |
+| `automacoes` | id, dono_id, agente_id, nome, instrucao, frequencia, dias_semana, hora, data_unica, criada_por (tela/chat), envio (JSONB: destinos fixados e se o envio sai sozinho), ativa, motivo_pausa, falhas_seguidas, proxima_execucao |
+| `automacao_execucoes` | id, automacao_id, execucao_id, conversa_id, origem (agenda/manual), situacao, motivo, inicio, fim |
+| `confirmacoes_pendentes` | id, id_usuario, execucao_id, dados_cifrados (a prévia de escrita das automações, cifrada com `CHAVE_CREDENCIAIS`), criada_em |
 | `clientes`, `transacoes` | **não criar**: os dados sintéticos moram no banco de `mock/` (10 tabelas próprias, `MOCK_DATABASE_URL`), criado por `python -m mock.gerar` |
 
 Nota: cargo e carteiras do funcionário vêm do diretório do mock (`buscar_funcionario`). Se `usuarios` guardar cópia, as duas fontes podem divergir. Decidir com Isabel (SEM FONTE). Nome e e-mail reais de colega só se forem necessários (LGPD, mínimo de dados).
 
-Sprint 3: `agente_historico`, `eventos_erro`, limite de gasto.
+Sprint 3: `eventos_erro` e limite de gasto. Editar um agente que já existe já funciona (`POST /agentes/{id}/edicao`; cada edição salva é uma nova linha em `agente_historico`).
 
 ## Interface (`frontend/`)
 HTML/CSS/JS sem build, com modo mock que já simula todas as rotas. **O contrato das rotas que a interface chama está em `frontend/CONTRATO_API.md`** (formatos de entrada/saída, erros, Sprint 2 x 3). Mudou um formato no back-end → atualizar o contrato e `frontend/js/api.js` no mesmo PR.
 
 ## API (Sprint 2, KAN-60)
+
+A lista abaixo é a da Sprint 2. Em 08/12 a API tem 39 operações; as demais estão em `/docs` e em `frontend/CONTRATO_API.md` (`/agentes/{id}/edicao`, `/automacoes`, `/rascunhos`, `/conectores`, `/integracoes`, `/ferramentas` e a confirmação de escrita em `/conversas/{id}/confirmacoes/{confirmacao_id}`).
+
 ```
 GET  /health
 POST /auth/login                 → {token}
@@ -171,7 +212,7 @@ Quatro pastas de código, cada uma com a sua pergunta. O `CLAUDE.md` de cada pas
 - `ferramentas/` lê o `mock/` e responde: este cargo pode usar esta ferramenta? Este lojista é da carteira dele? O que precisa sair mascarado? Importa `mock/` (`regras`, `consultas`, `banco`).
 - `seguranca/` responde: esta pessoa pode usar este agente? Não importa nenhuma outra pasta.
 - `agentes/` roda um turno de conversa e pede ferramentas ao catálogo. Importa só `ferramentas/` (o motor usa `catalogo`; o terminal usa `governanca` e `dados_sinteticos`). Não importa `mock/` (tem teste) nem `seguranca/`.
-- `backend/` é o único lugar que importa as quatro e liga uma à outra: login, `Plataforma` por pedido, orquestrador, registro e rotas. Hoje só existe o esqueleto.
+- `backend/` é o único lugar que importa as quatro e liga uma à outra: login, `Plataforma` por pedido, orquestrador, registro e rotas.
 
 As quatro portas de um pedido, na ordem:
 1. Quem é você? Token, linha no banco, funcionário `ativo` no diretório. É do back-end.
@@ -184,7 +225,7 @@ O que cada pasta guarda de um pedido: `seguranca/` grava um evento de acesso por
 Vocabulário: `id_cliente` é o nome que o modelo vê para o código do lojista (`M00001`); `codigo` e `id_lojista` são os do banco. Perfil é da camada 1; cargo, nível (N1/N2) e área são da camada 2 e vêm do mock.
 
 ## O que a etapa do back-end precisa fazer
-Lista tirada de `pesquisa/arquitetura.md`, das auditorias e de `agentes/CLAUDE.md`. Os nomes entre crases que ainda não existem (`montar_acesso`, `executar_agente`, `gravar_evento`) são do rascunho da arquitetura e podem mudar. Detalhes de cada ponto em `seguranca/CLAUDE.md` e `agentes/CLAUDE.md`.
+Lista tirada de `pesquisa/arquitetura.md`, das auditorias e de `agentes/CLAUDE.md`. Os nomes `montar_acesso`, `executar_agente` e `gravar_evento` existem hoje em `backend/app/` (`permissoes.py`, `orquestrador.py` e `registro.py`); a lista fica como registro do que o back-end precisa garantir. Detalhes de cada ponto em `seguranca/CLAUDE.md` e `agentes/CLAUDE.md`.
 1. **`montar_acesso` a cada pedido**, em `backend/app/permissoes.py`. Lê a linha de `usuarios` pelo `sub` do token, confere no diretório (`buscar_funcionario`) que a situação é `ativo` (desligado e afastado não entram) e devolve os dois objetos: o `seguranca.Usuario` e o `governanca.Usuario` (por `usuario_do_cargo`; `None` se o perfil não usa ferramentas). Perfil fora de `ROLES`, linha ausente ou inativa: 401 genérico. Banco fora: 503.
 2. **`Plataforma` por pedido + `carregar_agente`.** Nova a cada pedido, com a pessoa cadastrada e os agentes lidos do banco. Nada de `PLATAFORMA` global nem de estado entre pedidos.
 3. **Orquestrador decorado.** `@exige_permissao(Acao.EXECUTAR)` numa função de serviço (`backend/app/orquestrador.py`) que recebe `plataforma`, `usuario`, `agente` e `execucao_id`. A rota chama essa função; o decorator não vai na rota.
@@ -223,7 +264,14 @@ backend/
     llm_client.py    # Ollama + mock
     orquestrador.py  # chama o agente
     registro.py      # destino do governanca, gancho de auditoria da Plataforma e uso_modelo
-    rotas/           # auth, agentes, conversas, ferramentas, auditoria, saude
+    automacoes.py    # regras e execução das automações (sem HTTP)
+    agendador.py     # thread que dispara as automações no horário
+    agenda.py        # contas de agenda: próxima execução, texto, execuções por mês
+    interpretar_automacao.py  # frase em linguagem natural vira sugestão de automação
+    confirmacoes_banco.py     # depósito cifrado das prévias de automação
+    mensagens.py, agentes_do_pedido.py  # partes de conversas.py usadas também pelas automações
+    criacao_de_agentes.py     # regras da criação guiada: proposta, ajuste, teste, publicação (sem HTTP)
+    rotas/           # auth, agentes, conversas, conectores, automacoes, rascunhos, ferramentas, auditoria, saude
   tests/
   requirements.txt
   Dockerfile
@@ -243,7 +291,7 @@ docker-compose.yml   # Postgres; back-end no perfil app
 | 18/11 | Demo ponta a ponta com a interface, back-end no Docker, README, medir RAM | os dois |
 
 ## Sprint 3 (até 10/12)
-SSE por passo, CRUD de agentes com `agente_historico` e convites, rotas do `GestorDeAcessos` (atribuir e remover perfis), limite de gasto (aviso em 80%, aprovação do gestor), confirmação de ferramentas de escrita, `eventos_erro` e alertas para a QA, ver dado restrito completo (motivo, chamado e auditoria), REPLICAR agente, Alembic se necessário, teste no Raspberry Pi.
+SSE por passo, CRUD de agentes com `agente_historico` e convites, rotas do `GestorDeAcessos` (atribuir e remover perfis), limite de gasto (aviso em 80%, aprovação do gestor), confirmação de ferramentas de escrita, `eventos_erro` e alertas para a QA, ver dado restrito completo (motivo, chamado e auditoria), REPLICAR agente, Alembic se necessário.
 
 ## Convenções
 - Python 3.11+ (CI usa 3.11), rotas síncronas, pytest, ruff.
@@ -252,8 +300,6 @@ SSE por passo, CRUD de agentes com `agente_historico` e convites, rotas do `Gest
 
 ## Em aberto
 - Decisões e perguntas do Pedro e do grupo estão em `docs/decisoes.md` (inclui as divergências com a KAN-69).
-- Aprovação do PR #10 (`seguranca/`).
-- Rodar no Raspberry Pi e medir memória (`backend/README.md`).
 - Forma de abrir a interface na banca: `/app/?mock=0` ou `/docs` (Larissa).
 - Limite de gasto por pessoa (Milene).
 - Lista de ferramentas do agente de atendimento (KAN-55): hoje fixa em 5, sem as 6 novas.

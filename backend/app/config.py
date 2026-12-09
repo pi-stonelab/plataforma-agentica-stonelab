@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from agentes.agente_atendimento.agente import SEGUNDOS_MAXIMOS_POR_TURNO
+from agentes.agente_atendimento.agente import PASSOS_MAXIMOS_POR_TURNO, SEGUNDOS_MAXIMOS_POR_TURNO
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -40,6 +40,14 @@ class Configuracao(BaseSettings):
     chave_credenciais: SecretStr | None = None
     # Para onde o retorno do OAuth leva a pessoa (o front). Vazio: a mesma origem, "/".
     front_url: str = "/"
+
+    # Automações: o agendador olha de tempos em tempos as que venceram. Desligado, as rotas funcionam e "rodar agora"
+    # também, mas nada roda sozinho (os testes usam assim).
+    automacoes_ligadas: bool = True
+    automacoes_intervalo_segundos: float = Field(default=30.0, gt=0)
+    # Passos por turno de uma automação (ninguém espera a resposta). SEM FONTE: 15 foi escolhido porque 10 (KAN-38) parou
+    # uma rodada real com o Qwen. O chat segue em MAX_PASSOS (10).
+    automacoes_max_passos: int = Field(default=15, ge=1, le=PASSOS_MAXIMOS_POR_TURNO)
 
     # Cloudflare Access: SecretStr esconde o valor em prints e logs.
     cf_access_client_id: SecretStr | None = None
