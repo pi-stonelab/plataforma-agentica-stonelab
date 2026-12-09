@@ -239,6 +239,7 @@ textarea.entrada { resize: vertical; min-height: 96px; }
 .grade.colunas-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .grade.colunas-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .grade.colunas-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.grade.grade-grafico { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
 .linha { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .espaco { flex: 1; }
 .texto-2 { color: var(--texto-2); }
@@ -248,14 +249,16 @@ textarea.entrada { resize: vertical; min-height: 96px; }
 /* ---------- Login ---------- */
 .login { min-height: 100vh; display: grid; grid-template-columns: 1.05fr 1fr; }
 .login-marca {
-  background: var(--marca-escura); color: #d9efdc; padding: 56px;
+  background: var(--superficie-2); color: var(--texto-2); padding: 56px; border-right: 1px solid var(--borda);
   display: flex; flex-direction: column; justify-content: space-between; gap: 32px;
 }
-.login-marca .logo-texto { font-size: 2.6rem; color: #fff; }
-.login-marca h2 { color: #fff; font-size: 2rem; max-width: 18ch; margin: 18px 0 14px; font-weight: 600; }
+.login-marca .logo-texto { font-size: 2.6rem; color: var(--texto); }
+.login-marca h2 { color: var(--texto); font-size: 2rem; max-width: 18ch; margin: 18px 0 14px; font-weight: 600; }
 .login-marca ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 12px; max-width: 42ch; }
 .login-marca li { display: flex; gap: 10px; }
-.login-marca li .icone { color: var(--marca); margin-top: 2px; }
+.login-marca li .icone { color: var(--verde-700); margin-top: 2px; }
+/* login.js ainda põe a cor do fundo escuro antigo no rodapé (estilo em linha); !important evita mexer no arquivo do login. */
+.login-marca .texto-3 { color: var(--texto-3) !important; }
 .login-forma { display: grid; place-items: center; padding: 32px 20px; }
 .login-caixa { width: min(400px, 100%); display: flex; flex-direction: column; gap: 16px; }
 .contas-demo { display: flex; flex-direction: column; gap: 6px; }
@@ -267,6 +270,8 @@ textarea.entrada { resize: vertical; min-height: 96px; }
 .conta-demo .avatar { width: 30px; height: 30px; font-size: 0.75rem; }
 
 /* ---------- Painel ---------- */
+.grade.colunas-4:has(> .indicador) { gap: 1px; overflow: hidden; border: 1px solid var(--borda); border-radius: var(--raio); background: var(--borda); }
+.grade.colunas-4 > .cartao.indicador { border: 0; border-radius: 0; }
 .indicador { display: flex; flex-direction: column; gap: 4px; }
 .indicador .rotulo { color: var(--texto-2); font-size: 0.85rem; font-weight: 500; }
 .indicador .valor { font-size: 1.7rem; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
@@ -402,12 +407,12 @@ textarea.entrada { resize: vertical; min-height: 96px; }
 .sugestoes { display: flex; gap: 8px; flex-wrap: wrap; }
 
 /* ---------- Criação guiada ---------- */
-.etapas { display: flex; gap: 6px; list-style: none; margin: 0; padding: 0; overflow-x: auto; }
-.etapa { display: flex; align-items: center; gap: 8px; padding: 7px 12px 7px 7px; border-radius: 999px; background: var(--superficie); border: 1px solid var(--borda); font-size: 0.84rem; color: var(--texto-3); white-space: nowrap; }
+.etapas { display: flex; gap: 28px; list-style: none; margin: 0; padding: 0; overflow-x: auto; border-bottom: 1px solid var(--borda); }
+.etapa { display: flex; align-items: center; gap: 8px; margin-bottom: -1px; padding: 8px 0 10px; border: 0; border-bottom: 2px solid transparent; font-size: 0.84rem; color: var(--texto-3); white-space: nowrap; }
 .etapa .num { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--superficie-2); font-weight: 600; font-size: 0.75rem; }
 .etapa.feita { color: var(--verde-700); }
 .etapa.feita .num { background: var(--verde-100); }
-.etapa.atual { color: var(--texto); border-color: var(--verde-600); font-weight: 600; }
+.etapa.atual { color: var(--texto); border-bottom-color: var(--verde-700); font-weight: 600; }
 .etapa.atual .num { background: var(--marca-escura); color: #fff; }
 .criacao { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 20px; align-items: start; }
 .pergunta-guiada { display: flex; flex-direction: column; gap: 10px; padding: 14px 0; border-top: 1px solid var(--borda); }
@@ -763,7 +768,10 @@ table.tabela { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
   .login-marca { padding: 28px 20px; }
   .login-marca h2 { font-size: 1.4rem; }
   .login-marca ul { display: none; }
-  .grade.colunas-3, .grade.colunas-2 { grid-template-columns: 1fr; }
+  .grade.colunas-3, .grade.colunas-2, .grade.grade-grafico { grid-template-columns: 1fr; }
+  .etapas { gap: 18px; }
+  .etapa { font-size: 0.8rem; gap: 6px; }
+  .etapa:not(.atual) .num { width: 20px; height: 20px; }
   .numeros-ficha { grid-template-columns: 1fr 1fr; }
   .busca-conector { width: 100%; }
   .cabecalho-tela > .busca-conector { flex-basis: 100%; }
