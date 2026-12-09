@@ -97,20 +97,28 @@ export function itemPasso(bruto, indice) {
 
 const comPrimeiraMaiuscula = (texto) => (texto ? texto[0].toUpperCase() + texto.slice(1) : texto);
 
+// Nomes de ferramenta e de área vêm sem acento (são identificadores); aqui voltam a ser português.
+const PALAVRAS_COM_ACENTO = {
+  transacoes: "transações", liquidacoes: "liquidações", endereco: "endereço", historico: "histórico", email: "e-mail", cep: "CEP",
+  automacao: "automação", automacoes: "automações", comunicacao: "comunicação", integracoes: "integrações", calendario: "calendário",
+  relatorio: "relatório", ferramentas: "ferramentas", disputas: "disputas", recebiveis: "recebíveis", cobranca: "cobrança",
+};
+
 /** "consultar_cliente" vira "Consultar cliente". Sem alvo, procura o nome entre aspas no resumo. */
 function nomeLegivel(p) {
   const bruto = p.alvo || p.resumo?.match(/'([a-z0-9_]+)'/i)?.[1] || "";
-  const nome = bruto.split("/").at(-1).replace(/_/g, " ").trim();
+  const nome = bruto.split("/").at(-1).split("_").map((palavra) => PALAVRAS_COM_ACENTO[palavra] ?? palavra).join(" ").trim();
   return nome ? comPrimeiraMaiuscula(nome) : "";
 }
 
 /** "a ferramenta Consultar cliente", ou "uma ferramenta" quando o passo não diz qual. */
 const frasePorFerramenta = (p) => (nomeLegivel(p) ? `a ferramenta ${nomeLegivel(p)}` : "uma ferramenta");
 
+/** O alvo de um LER é um caminho: vazio é o índice, "area" é uma área e "area/ferramenta" é a ficha de uma ferramenta. */
 function textoDaLeitura(p) {
-  const alvo = (p.alvo || "").toLowerCase();
-  if (/ferramenta|ficha/.test(alvo) && nomeLegivel(p)) return `Leu como funciona ${nomeLegivel(p)}`;
-  if (/area|área/.test(alvo) && nomeLegivel(p)) return `Leu a área ${nomeLegivel(p)}`;
+  const partes = (p.alvo || "").split("/").filter(Boolean);
+  if (partes.length >= 2) return `Leu como funciona ${nomeLegivel(p)}`;
+  if (partes.length === 1) return `Leu a área ${nomeLegivel(p)}`;
   return "Viu quais ferramentas estão liberadas para você";
 }
 
@@ -182,6 +190,8 @@ function resumoDaTrajetoria(passos, uso) {
     resumo = { icone: "alerta", tom: "aviso", texto: nomes.length ? `Usou ${listaDeFerramentas(nomes)}, com falha` : "Uma ferramenta falhou" };
   } else if (normalizados.some((p) => p.acao === "CONFIRMAR")) {
     resumo = { icone: "cadeado", tom: "aviso", texto: "Preparou uma ação para você confirmar" };
+  } else if (normalizados.some((p) => p.acao === "PERGUNTAR")) {
+    resumo = { icone: "pergunta", tom: "info", texto: "Pediu uma informação a você" };
   } else {
     resumo = { icone: "check", tom: "ok", texto: nomes.length ? `Usou ${listaDeFerramentas(nomes)}` : "Respondeu sem usar ferramentas" };
   }
@@ -246,7 +256,7 @@ export function trajetoria(passos, { aberta = false, uso = null, acoes = [] } = 
   }, "Como cheguei nisso", icone("baixo"));
 
   return h("div", { class: "rastro" },
-    h("div", { class: `rastro-resumo ${resumo.tom}` }, icone(resumo.icone), h("span", {}, resumo.texto), alternar, acoes),
+    h("div", { class: `rastro-resumo ${resumo.tom}` }, icone(resumo.icone), h("span", { class: "rastro-texto" }, resumo.texto), alternar, acoes),
     detalhe,
   );
 }

@@ -627,10 +627,11 @@ export function criarAutomacoesMock({ banco, salvar, novoId, enviadoPorDe }) {
       terminarAsPendentes(automacao);
       for (const execucao of automacao.execucoes.filter((e) => e.situacao === "aguardando_voce")) {
         const conversa = banco().conversas.find((c) => c.id === execucao.conversa_id);
-        const comPrevia = conversa?.mensagens.some((m) => m.confirmacao?.situacao === "pendente");
+        const previa = conversa?.mensagens.find((m) => m.confirmacao?.situacao === "pendente")?.confirmacao ?? null;
         itens.push({
           automacao_id: automacao.id, automacao_nome: automacao.nome, execucao_id: execucao.id, conversa_id: execucao.conversa_id,
-          tipo: comPrevia ? "confirmacao" : "pergunta", desde: isoDeBrasilia(Date.parse(execucao.fim ?? execucao.inicio)),
+          tipo: previa ? "confirmacao" : "pergunta", desde: isoDeBrasilia(Date.parse(execucao.fim ?? execucao.inicio)),
+          confirmacao: previa,  // contrato 6.7: o cartão da prévia, só em tipo "confirmacao"
         });
       }
     }

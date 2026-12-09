@@ -155,8 +155,9 @@ function menuMais(secundarios, rotaAtual) {
   const painel = h("div", { class: "mais-painel", id: "mais-painel", hidden: true },
     secundarios.map((n) => h("a", { href: `#/${n.rota}`, "aria-current": rotaAtual === n.rota ? "page" : null }, icone(n.icone), n.rotulo)),
   );
+  const paginaDentro = secundarios.some((n) => n.rota === rotaAtual);
   const botao = h("button", {
-    class: `mais-botao ${secundarios.some((n) => n.rota === rotaAtual) ? "ativo" : ""}`, type: "button",
+    class: `mais-botao ${paginaDentro ? "ativo" : ""}`, type: "button", "aria-current": paginaDentro ? "page" : null,
     "aria-expanded": "false", "aria-controls": "mais-painel",
     onclick: () => {
       painel.hidden = !painel.hidden;
@@ -278,6 +279,9 @@ quandoSessaoExpirar(() => {
 });
 window.addEventListener("hashchange", roteador);
 document.addEventListener("click", (evento) => {
+  if (!evento.target.closest?.(".mais")) fecharMenuMais();
+});
+document.addEventListener("focusin", (evento) => {
   if (!evento.target.closest?.(".mais")) fecharMenuMais();
 });
 document.addEventListener("keydown", (evento) => {

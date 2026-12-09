@@ -29,7 +29,7 @@ const SUGESTOES = {
 const AJUDA_DA_PREVIA = "Responda ao cartão acima para a automação continuar";
 const AJUDA_DA_PERGUNTA = "Responda para a automação continuar";
 
-const FILTROS_DA_LISTA = [["todas", "Todas"], ["minhas", "Minhas"], ["automaticas", "Automáticas"]];
+const FILTROS_DA_LISTA = [["todas", "Todas"], ["minhas", "Manuais"], ["automaticas", "Automáticas"]];
 const GRUPOS_POR_DIA = ["Hoje", "Ontem", "Antes"];
 const MS_POR_DIA = 86_400_000;
 
@@ -186,7 +186,12 @@ function montarConversa(area, conversa, atualizarUsuario, textoInicial = "", env
     tipoDaUltimaResposta = mensagem.tipo ?? "final";
   }
 
-  const rolar = () => { mensagens.scrollTop = mensagens.scrollHeight; };
+  // Até 860 px quem rola é a página, não a lista de mensagens: lá o fim da conversa entra na tela com scrollIntoView.
+  const paginaRola = window.matchMedia("(max-width: 860px)");
+  const rolar = () => {
+    if (paginaRola.matches) mensagens.lastElementChild?.scrollIntoView({ block: "end" });
+    else mensagens.scrollTop = mensagens.scrollHeight;
+  };
 
   campo.addEventListener("input", () => {
     campo.style.height = "auto";
@@ -210,7 +215,8 @@ function montarConversa(area, conversa, atualizarUsuario, textoInicial = "", env
     sugestoes.replaceChildren();
     mensagens.querySelector(".vazio")?.remove();
 
-    mensagens.append(bolhaUsuario({ texto, criada_em: new Date().toISOString() }));
+    const bolhaDaPessoa = bolhaUsuario({ texto, criada_em: new Date().toISOString() });
+    mensagens.append(bolhaDaPessoa);
     const passosAoVivo = h("ol", { class: "linha-do-tempo" });
     const rotuloDoStatus = h("span", {}, "O agente está trabalhando…");
     const aoVivo = h("div", { class: "mensagem agente" },
@@ -235,8 +241,11 @@ function montarConversa(area, conversa, atualizarUsuario, textoInicial = "", env
       depoisDeMensagem();
     } catch (erro) {
       aoVivo.remove();
-      avisoComposicao.textContent = mensagemDeErro(erro);
-      avisoComposicao.hidden = false;
+      bolhaDaPessoa.remove();
+      // O aviso de limite já está na tela: repetir a mesma frase em vermelho só empilha caixas.
+      const limiteJaAvisado = erro instanceof ErroApi && erro.codigo === "limite_atingido" && lugarDoAvisoDeLimite.childElementCount > 0;
+      avisoComposicao.textContent = limiteJaAvisado ? "" : mensagemDeErro(erro);
+      avisoComposicao.hidden = limiteJaAvisado;
       campo.value = texto;
     } finally {
       enviando = false;
@@ -296,7 +305,7 @@ function montarConversa(area, conversa, atualizarUsuario, textoInicial = "", env
     ...(automatica ? [faixaDaAutomacao(conversa)] : []),
     mensagens,
     h("div", { class: "compositor" }, lugarDoAvisoDeLimite, avisoComposicao, sugestoes, ajudaDaAutomacao, form,
-      h("div", { class: "texto-3" }, "Enter envia · Shift+Enter quebra linha · Não cole senhas nem dados reais."),
+      h("div", { class: "texto-3" }, h("span", { class: "so-teclado" }, "Enter envia · Shift+Enter quebra linha · "), "Não cole senhas nem dados reais."),
     ),
   );
   rolar();
@@ -359,7 +368,7 @@ const ETIQUETAS = {
 
 /** Botão de texto que copia a resposta; o aviso de "Copiado" some sozinho. */
 function botaoCopiar(texto) {
-  const rotulo = h("span", {}, "Copiar resposta");
+  const rotulo = h("span", { "aria-live": "polite" }, "Copiar resposta");
   const botao = h("button", {
     class: "botao-texto", type: "button",
     onclick: async () => {
