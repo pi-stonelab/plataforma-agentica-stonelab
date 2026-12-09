@@ -42,7 +42,7 @@ MODO_SOZINHO = "sozinho"
 MODO_SOZINHO_COM_TERCEIROS = "sozinho_com_leitura_de_terceiros"
 MODOS = (MODO_FILA, MODO_SOZINHO, MODO_SOZINHO_COM_TERCEIROS)
 TAMANHO_DO_ENDERECO = 254
-DESTINATARIO_DA_AUTOMACAO = "destinatario-da-automacao@automacao.invalid"
+DESTINATARIO_DA_AUTOMACAO = "destinatario-da-automacao@automacao.example"
 MENSAGEM_SEM_ENDERECO_FIXADO = (
     "Esta automação não tem um e-mail de destino fixado. Nada foi enviado: deixe a prévia sem enviar e diga isso no FINAL."
 )
