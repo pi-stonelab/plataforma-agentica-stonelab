@@ -294,6 +294,16 @@ def test_front_servido_em_app(cliente):
     assert "<html" in resposta.text.lower()
 
 
+def test_front_pede_ao_navegador_que_confira_o_arquivo_a_cada_abertura(cliente):
+    primeira = cliente.get("/app/js/app.js")
+    assert primeira.status_code == 200
+    assert primeira.headers["cache-control"] == "no-cache"
+
+    repetida = cliente.get("/app/js/app.js", headers={"If-None-Match": primeira.headers["etag"]})
+    assert repetida.status_code == 304
+    assert repetida.headers["cache-control"] == "no-cache"
+
+
 # ---------------------------------------------------------------- escrita em duas fases (PR 25)
 def roteiro_abrir_chamado(codigo="M00001"):
     argumentos = json.dumps(

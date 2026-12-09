@@ -41,6 +41,20 @@ PASTA_DO_FRONT = Path(__file__).resolve().parents[2] / "frontend"
 MENSAGEM_ACESSO_NEGADO = "Acesso negado."
 
 
+class InterfaceSemCache(StaticFiles):
+    """Serve o frontend/ mandando o navegador conferir o arquivo a cada abertura.
+
+    Sem o cabeçalho, o navegador reaproveita por conta própria um .js antigo e a tela quebra quando o app.js
+    novo chama um módulo velho. `no-cache` não proíbe guardar a cópia: o navegador pergunta antes (ETag) e
+    recebe 304 se nada mudou.
+    """
+
+    def file_response(self, *args, **kwargs):
+        resposta = super().file_response(*args, **kwargs)
+        resposta.headers["Cache-Control"] = "no-cache"
+        return resposta
+
+
 @asynccontextmanager
 async def ciclo_de_vida(app: FastAPI):
     segredo_do_token()  # sem JWT_SEGREDO a API não sobe (melhor que falhar no primeiro login)
@@ -108,4 +122,4 @@ def inicio() -> RedirectResponse:
 
 
 if PASTA_DO_FRONT.is_dir():
-    app.mount("/app", StaticFiles(directory=PASTA_DO_FRONT, html=True), name="frontend")
+    app.mount("/app", InterfaceSemCache(directory=PASTA_DO_FRONT, html=True), name="frontend")
