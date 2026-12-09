@@ -35,9 +35,33 @@ export function medidorGasto(gasto, limite) {
   );
 }
 
+/** Aviso de que o limite do mês acabou. Devolve null abaixo de 100%. */
+export function avisoDeLimite(uso, { verUso = true } = {}) {
+  if (!uso?.limite || uso.gasto / uso.limite < 1) return null;
+  return h("div", { class: "aviso-limite", role: "status" },
+    icone("alerta"),
+    h("span", {}, `Você chegou a 100% do limite do mês (${formatar.moeda(uso.gasto)} de ${formatar.moeda(uso.limite)}). Novas mensagens precisam da aprovação do seu gestor.`),
+    verUso ? h("a", { href: "#/monitoramento" }, "Ver uso") : null,
+  );
+}
+
 // ---------- Trajetória do agente (o "rastro" da KAN-60) ----------
 const ICONE_ACAO = { LER: "livro", USAR: "ferramenta", PERGUNTAR: "pergunta", FINAL: "check", CONFIRMAR: "cadeado", BLOQUEIO: "escudo" };
 const ROTULO_ACAO = { LER: "Leu", USAR: "Usou ferramenta", PERGUNTAR: "Perguntou", FINAL: "Respondeu", CONFIRMAR: "Pediu confirmação", BLOQUEIO: "Barrou o pedido", INVALIDO: "Formato inválido" };
+
+// `tipo_erro` das ferramentas (CONTRATO_API.md, §4.7) em linguagem de quem usa.
+const MOTIVO_DO_ERRO = {
+  parametro_invalido: "faltou um dado ou ele veio errado",
+  permissao_negada: "o seu cargo não libera isso",
+  nao_encontrado: "não achei o registro",
+  ferramenta_inexistente: "a ferramenta não existe",
+  ferramenta_inativa: "a ferramenta está desativada",
+  integracao_indisponivel: "o serviço está fora do ar",
+  erro_interno: "houve um erro interno",
+};
+
+const CHAVE_DETALHES_TECNICOS = "stonelab.detalhes-tecnicos";
+let contadorDeRastros = 0;
 
 /**
  * Aceita os dois formatos de passo:
@@ -53,6 +77,7 @@ export function normalizarPasso(passo, indice = 0) {
   return { passo: m ? Number(m[1]) : indice + 1, acao: m ? m[2].toUpperCase() : "INVALIDO", alvo: "", resumo, status, tipo_erro: null };
 }
 
+/** Visão técnica de um passo: ação, alvo e resumo como o agente devolveu. */
 export function itemPasso(bruto, indice) {
   const p = normalizarPasso(bruto, indice);
   const classe = p.status === "bloqueado" ? "bloqueado" : p.status === "erro" ? "erro" : "";
@@ -70,12 +95,159 @@ export function itemPasso(bruto, indice) {
   );
 }
 
-export function trajetoria(passos, { aberta = false } = {}) {
-  if (!passos?.length) return null;
-  const usos = passos.map(normalizarPasso).filter((p) => p.acao === "USAR").length;
-  return h("details", { class: "trajetoria", open: aberta },
-    h("summary", {}, `Como cheguei nessa resposta · ${passos.length} ${passos.length === 1 ? "passo" : "passos"}${usos ? ` · ${usos} ${usos === 1 ? "ferramenta" : "ferramentas"}` : ""}`),
+const comPrimeiraMaiuscula = (texto) => (texto ? texto[0].toUpperCase() + texto.slice(1) : texto);
+
+/** "consultar_cliente" vira "Consultar cliente". Sem alvo, procura o nome entre aspas no resumo. */
+function nomeLegivel(p) {
+  const bruto = p.alvo || p.resumo?.match(/'([a-z0-9_]+)'/i)?.[1] || "";
+  const nome = bruto.split("/").at(-1).replace(/_/g, " ").trim();
+  return nome ? comPrimeiraMaiuscula(nome) : "";
+}
+
+/** "a ferramenta Consultar cliente", ou "uma ferramenta" quando o passo não diz qual. */
+const frasePorFerramenta = (p) => (nomeLegivel(p) ? `a ferramenta ${nomeLegivel(p)}` : "uma ferramenta");
+
+function textoDaLeitura(p) {
+  const alvo = (p.alvo || "").toLowerCase();
+  if (/ferramenta|ficha/.test(alvo) && nomeLegivel(p)) return `Leu como funciona ${nomeLegivel(p)}`;
+  if (/area|área/.test(alvo) && nomeLegivel(p)) return `Leu a área ${nomeLegivel(p)}`;
+  return "Viu quais ferramentas estão liberadas para você";
+}
+
+/** Um passo em frase de quem trabalha: o que o agente fez, sem o vocabulário do protocolo. */
+export function descreverPasso(bruto, indice = 0) {
+  const p = normalizarPasso(bruto, indice);
+  if (p.acao === "BLOQUEIO") return { icone: "escudo", tom: "erro", texto: "Barrou o pedido pelas travas de segurança" };
+  if (p.status === "bloqueado") {
+    return { icone: "escudo", tom: "erro", texto: p.acao === "USAR" ? `Tentou usar ${frasePorFerramenta(p)}, mas a permissão barrou` : "Tentou algo que não está liberado para você" };
+  }
+  if (p.status === "erro") {
+    const motivo = MOTIVO_DO_ERRO[p.tipo_erro];
+    return { icone: "alerta", tom: "aviso", texto: p.acao === "USAR" ? `Tentou usar ${frasePorFerramenta(p)}, mas falhou${motivo ? `: ${motivo}` : ""}` : "Este passo falhou" };
+  }
+  switch (p.acao) {
+    case "LER": return { icone: "livro", tom: "ok", texto: textoDaLeitura(p) };
+    case "USAR": return { icone: "ferramenta", tom: "ok", texto: `Usou ${frasePorFerramenta(p)}` };
+    case "PERGUNTAR": return { icone: "pergunta", tom: "info", texto: "Pediu uma informação a você" };
+    case "CONFIRMAR": return { icone: "cadeado", tom: "aviso", texto: "Pediu a sua confirmação antes de agir" };
+    case "FINAL": return { icone: "check", tom: "ok", texto: "Montou a resposta" };
+    default: return { icone: "info", tom: "aviso", texto: "O modelo respondeu fora do formato e este passo foi descartado" };
+  }
+}
+
+function itemDaLinhaDoTempo(descricao) {
+  return h("li", { class: `passo-humano ${descricao.tom}` }, h("span", { class: "ponto-humano" }, icone(descricao.icone)), h("span", {}, descricao.texto));
+}
+
+/** Passo em frase, para a lista que cresce enquanto o agente trabalha. */
+export function itemPassoHumano(bruto, indice) {
+  return itemDaLinhaDoTempo(descreverPasso(bruto, indice));
+}
+
+/** Leituras seguidas viram uma linha só, para a lista não repetir "Leu" três vezes. */
+function linhasDoTempo(passos) {
+  const linhas = [];
+  passos.forEach((bruto, indice) => {
+    const p = normalizarPasso(bruto, indice);
+    const anterior = linhas.at(-1);
+    const leituraOk = p.acao === "LER" && p.status === "ok";
+    if (leituraOk && anterior?.leituras) {
+      anterior.leituras += 1;
+      anterior.texto = `Leu ${anterior.leituras} páginas de orientação antes de agir`;
+      return;
+    }
+    linhas.push({ ...descreverPasso(p), leituras: leituraOk ? 1 : 0 });
+  });
+  return linhas;
+}
+
+/** "a ferramenta X", "as ferramentas X e Y" ou "N ferramentas" (a partir de três, a lista fica na linha do tempo). */
+function listaDeFerramentas(nomes) {
+  if (nomes.length === 1) return `a ferramenta ${nomes[0]}`;
+  if (nomes.length === 2) return `as ferramentas ${nomes.join(" e ")}`;
+  return `${nomes.length} ferramentas`;
+}
+
+/** A linha que fica sempre visível: o que foi usado, quantos passos e quanto tempo levou. */
+function resumoDaTrajetoria(passos, uso) {
+  const normalizados = passos.map(normalizarPasso);
+  const usos = normalizados.filter((p) => p.acao === "USAR");
+  const barrados = usos.filter((p) => p.status === "bloqueado");
+  const falhas = usos.filter((p) => p.status === "erro");
+  const nomes = [...new Set(usos.map(nomeLegivel).filter(Boolean))];
+  let resumo;
+  if (normalizados.some((p) => p.acao === "BLOQUEIO") || (barrados.length && barrados.length === usos.length)) {
+    resumo = { icone: "escudo", tom: "erro", texto: barrados.length && nomes.length ? `Tentou usar ${listaDeFerramentas(nomes)}, barrado pela permissão` : "Pedido barrado pelas travas de segurança" };
+  } else if (falhas.length) {
+    resumo = { icone: "alerta", tom: "aviso", texto: nomes.length ? `Usou ${listaDeFerramentas(nomes)}, com falha` : "Uma ferramenta falhou" };
+  } else if (normalizados.some((p) => p.acao === "CONFIRMAR")) {
+    resumo = { icone: "cadeado", tom: "aviso", texto: "Preparou uma ação para você confirmar" };
+  } else {
+    resumo = { icone: "check", tom: "ok", texto: nomes.length ? `Usou ${listaDeFerramentas(nomes)}` : "Respondeu sem usar ferramentas" };
+  }
+  const partes = [resumo.texto, `${passos.length} ${passos.length === 1 ? "passo" : "passos"}`];
+  if (uso?.latencia_ms) partes.push(formatar.ms(uso.latencia_ms));
+  return { ...resumo, texto: partes.join(" · ") };
+}
+
+function detalhesTecnicosLigados() {
+  try {
+    return localStorage.getItem(CHAVE_DETALHES_TECNICOS) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function lembrarDetalhesTecnicos(ligado) {
+  try {
+    localStorage.setItem(CHAVE_DETALHES_TECNICOS, ligado ? "1" : "0");
+  } catch {
+    // sem armazenamento no navegador, a escolha vale só até recarregar
+  }
+}
+
+/**
+ * "Como cheguei nisso": uma linha de resumo e, ao abrir, os passos em frases.
+ * "Detalhes técnicos" mostra ação, alvo e resumo como o agente devolveu, mais tokens e custo simulado.
+ * `acoes` são botões extras que ficam na linha de resumo (ex.: copiar a resposta).
+ */
+export function trajetoria(passos, { aberta = false, uso = null, acoes = [] } = {}) {
+  if (!passos?.length) return acoes.length ? h("div", { class: "rastro" }, h("div", { class: "rastro-resumo" }, acoes)) : null;
+  const resumo = resumoDaTrajetoria(passos, uso);
+  const idDoDetalhe = `rastro-${++contadorDeRastros}`;
+  const ligado = detalhesTecnicosLigados();
+
+  const tecnico = h("div", { class: "rastro-tecnico", hidden: !ligado },
     h("ol", { class: "passos" }, passos.map(itemPasso)),
+    uso ? h("div", { class: "meta", title: "Tokens, latência e custo simulado desta resposta" }, textoUso(uso)) : null,
+  );
+  const chave = h("button", {
+    class: "interruptor", type: "button", role: "switch", "aria-checked": String(ligado), "aria-labelledby": `${idDoDetalhe}-rotulo`,
+    onclick: () => {
+      const ligar = chave.getAttribute("aria-checked") !== "true";
+      chave.setAttribute("aria-checked", String(ligar));
+      tecnico.hidden = !ligar;
+      lembrarDetalhesTecnicos(ligar);
+    },
+  }, h("span", { class: "interruptor-bola" }));
+
+  const detalhe = h("div", { class: "rastro-detalhe", id: idDoDetalhe, hidden: !aberta },
+    h("ol", { class: "linha-do-tempo" }, linhasDoTempo(passos).map(itemDaLinhaDoTempo)),
+    h("div", { class: "chave-tecnica" }, chave, h("span", { id: `${idDoDetalhe}-rotulo` }, "Detalhes técnicos")),
+    tecnico,
+  );
+  const alternar = h("button", {
+    class: "botao-texto", type: "button", "aria-expanded": String(aberta), "aria-controls": idDoDetalhe,
+    onclick: () => {
+      const abrir = detalhe.hidden;
+      detalhe.hidden = !abrir;
+      alternar.setAttribute("aria-expanded", String(abrir));
+    },
+  }, "Como cheguei nisso", icone("baixo"));
+
+  return h("div", { class: "rastro" },
+    h("div", { class: `rastro-resumo ${resumo.tom}` }, icone(resumo.icone), h("span", {}, resumo.texto), alternar, acoes),
+    detalhe,
   );
 }
 

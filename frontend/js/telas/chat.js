@@ -6,9 +6,10 @@
 // #/chat/novo/<agenteId>?texto=... abre a conversa com o texto já na caixa (a pessoa completa e envia).
 import { api, ErroApi } from "../api.js";
 import { CONFIG } from "../config.js";
-import { h, formatar, iniciais } from "../util.js";
+import { sessao } from "../sessao.js";
+import { h, formatar } from "../util.js";
 import { icone } from "../icones.js";
-import { carregando, caixaErro, vazio, trajetoria, itemPasso, textoUso } from "./componentes.js";
+import { carregando, caixaErro, vazio, trajetoria, itemPassoHumano, textoUso, avisoDeLimite } from "./componentes.js";
 import { itemConversa } from "./painel.js";
 import { textoDoMomento } from "./automacaoPecas.js";
 import { cartaoConfirmacao } from "./cartaoConfirmacao.js";
@@ -27,7 +28,18 @@ const SUGESTOES = {
 const AJUDA_DA_PREVIA = "Responda ao cartão acima para a automação continuar";
 const AJUDA_DA_PERGUNTA = "Responda para a automação continuar";
 
-export function telaChat({ usuario, parametros, consulta, ir, atualizarUsuario, atualizarSelo }) {
+const FILTROS_DA_LISTA = [["todas", "Todas"], ["minhas", "Minhas"], ["automaticas", "Automáticas"]];
+const GRUPOS_POR_DIA = ["Hoje", "Ontem", "Antes"];
+const MS_POR_DIA = 86_400_000;
+
+/** "Hoje", "Ontem" ou "Antes", pelo dia do calendário (não por 24 h corridas). */
+function grupoDoDia(iso) {
+  const inicioDoDia = (data) => new Date(data.getFullYear(), data.getMonth(), data.getDate()).getTime();
+  const dias = Math.round((inicioDoDia(new Date()) - inicioDoDia(new Date(iso))) / MS_POR_DIA);
+  return GRUPOS_POR_DIA[Math.min(Math.max(dias, 0), GRUPOS_POR_DIA.length - 1)];
+}
+
+export function telaChat({ parametros, consulta, ir, atualizarUsuario, atualizarSelo }) {
   const [primeiro, segundo] = parametros;
   const texto = consulta?.get("texto") ?? "";
 
@@ -48,18 +60,49 @@ export function telaChat({ usuario, parametros, consulta, ir, atualizarUsuario, 
   if (texto) history.replaceState(null, "", `#/chat/${conversaId ?? ""}`);
   const lista = h("div", { class: "itens" }, carregando());
   const area = h("section", { class: "chat-area", "aria-label": "Conversa" });
+  let conversas = [];
+  let filtroDaLista = "todas";
+  const botoesDoFiltro = FILTROS_DA_LISTA.map(([valor, rotulo]) => h("button", {
+    type: "button", "aria-pressed": String(valor === filtroDaLista),
+    onclick: () => {
+      filtroDaLista = valor;
+      botoesDoFiltro.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.valor === valor)));
+      desenharLista();
+    },
+    dataset: { valor },
+  }, rotulo));
   const elemento = h("div", { class: `chat ${conversaId ? "" : "sem-conversa"}` },
     h("aside", { class: "chat-lista", "aria-label": "Conversas" },
-      h("div", { class: "cabeca" }, h("h2", {}, "Conversas"), seletorNovaConversa(ir)),
+      h("div", { class: "cabeca" },
+        h("h2", {}, "Conversas"),
+        seletorNovaConversa(ir),
+        h("div", { class: "filtro-segmentado", role: "group", "aria-label": "Filtrar conversas" }, botoesDoFiltro),
+      ),
       lista,
     ),
     area,
   );
 
+  /** Conversas do filtro escolhido, em grupos por dia (a API já devolve da mais recente para a mais antiga). */
+  function desenharLista() {
+    const visiveis = conversas.filter((c) => filtroDaLista === "todas" || (filtroDaLista === "automaticas") === (c.origem === "automacao"));
+    if (!visiveis.length) {
+      lista.replaceChildren(h("p", { class: "texto-3", style: { padding: "8px 12px" } }, conversas.length ? "Nenhuma conversa neste filtro." : "Nenhuma conversa ainda."));
+      return;
+    }
+    const grupos = new Map();
+    for (const c of visiveis) {
+      const nome = grupoDoDia(c.atualizada_em);
+      grupos.set(nome, [...(grupos.get(nome) ?? []), c]);
+    }
+    lista.replaceChildren(...[...grupos].map(([nome, itens]) => h("section", { class: "grupo-conversas", "aria-label": nome },
+      h("h3", { class: "grupo-titulo" }, nome),
+      h("div", { class: "lista-conversas" }, itens.map((c) => itemConversa(c, conversaId))),
+    )));
+  }
+
   const carregarLista = () => api.conversas()
-    .then((cs) => lista.replaceChildren(
-      cs.length ? h("div", { class: "lista-conversas" }, cs.map((c) => itemConversa(c, conversaId))) : h("p", { class: "texto-3", style: { padding: "8px" } }, "Nenhuma conversa ainda."),
-    ))
+    .then((cs) => { conversas = cs; desenharLista(); })
     .catch((erro) => lista.replaceChildren(caixaErro(erro)));
   carregarLista();
 
@@ -71,7 +114,7 @@ export function telaChat({ usuario, parametros, consulta, ir, atualizarUsuario, 
   area.append(carregando("Carregando conversa…"));
   let ativo = true;
   api.conversa(conversaId)
-    .then((conversa) => ativo && montarConversa(area, conversa, usuario, () => { atualizarUsuario(); carregarLista(); atualizarSelo(); }, texto))
+    .then((conversa) => ativo && montarConversa(area, conversa, () => Promise.allSettled([atualizarUsuario(), carregarLista(), atualizarSelo()]), texto))
     .catch((erro) => area.replaceChildren(h("div", { class: "conteudo" }, caixaErro(erro), h("a", { class: "botao", href: "#/chat" }, "Voltar"))));
 
   return { elemento, limpar: () => { ativo = false; } };
@@ -92,7 +135,7 @@ function seletorNovaConversa(ir) {
   return select;
 }
 
-function montarConversa(area, conversa, usuario, atualizarUsuario, textoInicial = "") {
+function montarConversa(area, conversa, atualizarUsuario, textoInicial = "") {
   const agente = conversa.agente;
   const automatica = conversa.origem === "automacao";
   const confirmacoes = conversa.mensagens.map((m) => m.confirmacao).filter(Boolean);
@@ -100,11 +143,12 @@ function montarConversa(area, conversa, usuario, atualizarUsuario, textoInicial 
   const mensagens = h("div", { class: "mensagens", role: "log", "aria-live": "polite", "aria-label": "Mensagens" });
   const avisoComposicao = h("div", { class: "erro-caixa", role: "alert", hidden: true });
   const campo = h("textarea", {
-    class: "entrada", rows: 1, maxlength: 2000, placeholder: `Escreva para ${agente.nome}…`, "aria-label": "Mensagem", "aria-describedby": "ajuda-automacao",
+    class: "entrada", rows: 1, maxlength: 2000, placeholder: "Escreva uma mensagem…", "aria-label": "Mensagem", "aria-describedby": "ajuda-automacao",
   });
   const botao = h("button", { class: "botao primario", type: "submit", title: "Enviar (Enter)" }, icone("enviar"), h("span", { class: "sr" }, "Enviar"));
   const sugestoes = h("div", { class: "sugestoes" });
   const ajudaDaAutomacao = h("div", { class: "ajuda-automacao", id: "ajuda-automacao", role: "status", hidden: true });
+  const lugarDoAvisoDeLimite = h("div", { class: "lugar-aviso-limite" });
   const podeEnviar = agente.pode_executar !== false && agente.ativo !== false;
   const motivoSemPermissao = agente.ativo === false ? "Este agente foi desativado: a conversa fica só para consulta." : "Você não tem mais permissão para usar este agente.";
   let enviando = false;
@@ -116,7 +160,7 @@ function montarConversa(area, conversa, usuario, atualizarUsuario, textoInicial 
     const liberada = podeEnviar && !previaPendente;
     campo.disabled = !liberada;
     botao.disabled = !liberada || enviando;
-    campo.placeholder = !podeEnviar ? motivoSemPermissao : previaPendente ? "Esperando a sua decisão no cartão" : `Escreva para ${agente.nome}…`;
+    campo.placeholder = !podeEnviar ? motivoSemPermissao : previaPendente ? "Esperando a sua decisão no cartão" : "Escreva uma mensagem…";
     const mostrarAjuda = podeEnviar && (previaPendente || respondendoPergunta);
     ajudaDaAutomacao.hidden = !mostrarAjuda;
     ajudaDaAutomacao.classList.toggle("bloqueio", previaPendente);
@@ -124,6 +168,15 @@ function montarConversa(area, conversa, usuario, atualizarUsuario, textoInicial 
       ? [icone(previaPendente ? "cadeado" : "pergunta"), previaPendente ? AJUDA_DA_PREVIA : AJUDA_DA_PERGUNTA]
       : []));
   }
+
+  /** Em 100% do limite do mês, o aviso fica em cima da caixa de mensagem (fora do chat ele aparece no topo da tela). */
+  function desenharAvisoDeLimite() {
+    const aviso = avisoDeLimite(sessao.usuario?.uso_mes);
+    lugarDoAvisoDeLimite.replaceChildren(...(aviso ? [aviso] : []));
+  }
+
+  /** Atualiza o perfil e a lista e, só depois, confere de novo o limite (a mensagem acabou de gastar). */
+  const depoisDeMensagem = () => atualizarUsuario().then(desenharAvisoDeLimite);
 
   /** Guarda o que a resposta trouxe (prévia e tipo) para a caixa de texto saber se pode ficar liberada. */
   function registrarResposta(mensagem) {
@@ -153,13 +206,15 @@ function montarConversa(area, conversa, usuario, atualizarUsuario, textoInicial 
     campo.value = "";
     campo.style.height = "auto";
     sugestoes.replaceChildren();
+    mensagens.querySelector(".vazio")?.remove();
 
-    mensagens.append(bolhaUsuario({ texto, criada_em: new Date().toISOString() }, usuario));
-    const passosAoVivo = h("ol", { class: "passos" });
-    const linhaStatus = h("div", { class: "linha" }, h("span", { class: "girando" }), "O agente está trabalhando…");
+    mensagens.append(bolhaUsuario({ texto, criada_em: new Date().toISOString() }));
+    const passosAoVivo = h("ol", { class: "linha-do-tempo" });
+    const rotuloDoStatus = h("span", {}, "O agente está trabalhando…");
     const aoVivo = h("div", { class: "mensagem agente" },
-      h("div", { class: "avatar", "aria-hidden": "true" }, icone("robo")),
-      h("div", { class: "corpo" }, h("div", { class: "ao-vivo" }, linhaStatus, passosAoVivo)),
+      h("div", { class: "corpo" },
+        h("div", { class: "ao-vivo" }, h("div", { class: "linha" }, h("span", { class: "girando" }), rotuloDoStatus), passosAoVivo),
+      ),
     );
     mensagens.append(aoVivo);
     rolar();
@@ -167,15 +222,15 @@ function montarConversa(area, conversa, usuario, atualizarUsuario, textoInicial 
     try {
       const r = await api.enviarMensagem(conversa.id, texto, {
         aoPasso: (passo) => {
-          passosAoVivo.append(itemPasso(passo, passosAoVivo.children.length));
-          linhaStatus.lastChild.textContent = `Passo ${passosAoVivo.children.length} de até ${CONFIG.MAX_PASSOS}…`;
+          passosAoVivo.append(itemPassoHumano(passo, passosAoVivo.children.length));
+          rotuloDoStatus.textContent = `O agente está trabalhando · passo ${passosAoVivo.children.length} de até ${CONFIG.MAX_PASSOS}`;
           rolar();
         },
       });
       const resposta = paraMensagem(r);
       registrarResposta(resposta);
-      aoVivo.replaceWith(bolhaAgente(resposta, conversa, usuario, aoConfirmar));
-      atualizarUsuario();
+      aoVivo.replaceWith(bolhaAgente(resposta, conversa, aoConfirmar));
+      depoisDeMensagem();
     } catch (erro) {
       aoVivo.remove();
       avisoComposicao.textContent = mensagemDeErro(erro);
@@ -193,9 +248,9 @@ function montarConversa(area, conversa, usuario, atualizarUsuario, textoInicial 
   function aoConfirmar(resposta, confirmacao, aprovada) {
     const mensagem = { ...paraMensagem(resposta), verAutomacao: aprovada ? destinoDaAutomacaoCriada(confirmacao, resposta) : null };
     registrarResposta(mensagem);
-    mensagens.append(bolhaAgente(mensagem, conversa, usuario, aoConfirmar));
+    mensagens.append(bolhaAgente(mensagem, conversa, aoConfirmar));
     atualizarComposicao();
-    atualizarUsuario();
+    depoisDeMensagem();
     rolar();
     if (!campo.disabled) campo.focus();
   }
@@ -204,12 +259,11 @@ function montarConversa(area, conversa, usuario, atualizarUsuario, textoInicial 
 
   // histórico
   for (const m of conversa.mensagens) {
-    mensagens.append(m.autor === "usuario" ? bolhaUsuario(m, usuario) : bolhaAgente(m, conversa, usuario, aoConfirmar));
+    mensagens.append(m.autor === "usuario" ? bolhaUsuario(m) : bolhaAgente(m, conversa, aoConfirmar));
   }
   if (!conversa.mensagens.length) {
     mensagens.append(
       h("div", { class: "vazio" },
-        h("div", { class: "agente-icone", style: { width: "56px", height: "56px" } }, icone("robo")),
         h("h2", {}, agente.nome),
         h("p", {}, agente.objetivo),
         h("p", { class: "texto-3" }, "O agente usa só as ferramentas liberadas para você. Ele pode fazer perguntas se faltar algum dado."),
@@ -224,11 +278,11 @@ function montarConversa(area, conversa, usuario, atualizarUsuario, textoInicial 
   }
 
   atualizarComposicao();
+  desenharAvisoDeLimite();
 
   area.replaceChildren(
     h("header", { class: "chat-topo" },
       h("a", { class: "botao fantasma pequeno so-mobile", href: "#/chat", title: "Voltar" }, icone("voltar")),
-      h("div", { class: "agente-icone", style: { width: "38px", height: "38px" } }, icone("robo")),
       h("div", { style: { minWidth: 0, flex: 1 } },
         h("h2", {}, agente.nome),
         h("div", { class: "objetivo" }, agente.objetivo),
@@ -238,7 +292,7 @@ function montarConversa(area, conversa, usuario, atualizarUsuario, textoInicial 
     ),
     ...(automatica ? [faixaDaAutomacao(conversa)] : []),
     mensagens,
-    h("div", { class: "compositor" }, avisoComposicao, sugestoes, ajudaDaAutomacao, form,
+    h("div", { class: "compositor" }, lugarDoAvisoDeLimite, avisoComposicao, sugestoes, ajudaDaAutomacao, form,
       h("div", { class: "texto-3" }, "Enter envia · Shift+Enter quebra linha · Não cole senhas nem dados reais."),
     ),
   );
@@ -285,34 +339,51 @@ function mensagemDeErro(erro) {
   return erro.message;
 }
 
-function bolhaUsuario(m, usuario) {
+function bolhaUsuario(m) {
   return h("div", { class: "mensagem usuario" },
-    h("div", { class: "avatar", "aria-hidden": "true" }, iniciais(usuario.nome)),
     h("div", { class: "corpo" },
       h("div", { class: "balao" }, m.texto),
-      h("div", { class: "meta", style: { justifyContent: "flex-end" } }, formatar.dataHora(m.criada_em)),
+      h("div", { class: "meta" }, formatar.hora(m.criada_em)),
     ),
   );
 }
 
 const ETIQUETAS = {
-  pergunta: ["pergunta", "O agente precisa de uma informação"],
-  bloqueio: ["escudo", "Pedido barrado pelas travas de segurança"],
-  confirmacao: ["cadeado", "Ação de escrita: precisa da sua confirmação"],
+  pergunta: ["pergunta", "Preciso de uma informação"],
+  bloqueio: ["escudo", "Barrado pelas travas de segurança"],
+  confirmacao: ["cadeado", "Aguardando a sua confirmação"],
 };
 
-function bolhaAgente(m, conversa, usuario, aoConfirmar) {
+/** Botão de texto que copia a resposta; o aviso de "Copiado" some sozinho. */
+function botaoCopiar(texto) {
+  const rotulo = h("span", {}, "Copiar resposta");
+  const botao = h("button", {
+    class: "botao-texto", type: "button",
+    onclick: async () => {
+      try {
+        await navigator.clipboard.writeText(texto);
+        rotulo.textContent = "Copiado";
+      } catch {
+        rotulo.textContent = "Não consegui copiar";
+      }
+      setTimeout(() => { rotulo.textContent = "Copiar resposta"; }, 2000);
+    },
+  }, icone("copiar"), rotulo);
+  return botao;
+}
+
+function bolhaAgente(m, conversa, aoConfirmar) {
   const tipo = m.tipo || "final";
-  const etiqueta = ETIQUETAS[tipo];
+  // O cartão de confirmação já diz em que pé está (revisar, confirmado ou cancelado).
+  const etiqueta = m.confirmacao ? null : ETIQUETAS[tipo];
   return h("div", { class: `mensagem agente tipo-${tipo}` },
-    h("div", { class: "avatar", "aria-hidden": "true" }, icone("robo")),
     h("div", { class: "corpo" },
+      h("div", { class: "autoria" }, h("strong", {}, conversa.agente.nome), h("span", { class: "meta" }, formatar.hora(m.criada_em))),
       etiqueta ? h("span", { class: `etiqueta-tipo ${tipo}` }, icone(etiqueta[0]), etiqueta[1]) : null,
       h("div", { class: "balao" }, m.texto),
       destinoVerAutomacao(m) ? h("a", { class: "botao pequeno primario ver-automacao", href: `#/${destinoVerAutomacao(m)}` }, icone("automacao"), "Ver automação") : null,
       m.confirmacao ? cartaoConfirmacao(m.confirmacao, conversa, aoConfirmar) : null,
-      trajetoria(m.trajetoria),
-      h("div", { class: "meta" }, formatar.dataHora(m.criada_em), m.uso ? h("span", { title: "Tokens, latência e custo simulado desta resposta" }, `· ${textoUso(m.uso)}`) : null),
+      trajetoria(m.trajetoria, { uso: m.uso, acoes: m.texto ? [botaoCopiar(m.texto)] : [] }),
     ),
   );
 }

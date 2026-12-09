@@ -38,6 +38,8 @@ const DESENHOS = {
   direita: '<path d="M9 6l6 6-6 6"/>',
   baixo: '<path d="M6 9l6 6 6-6"/>',
   editar: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+  copiar: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>',
+  reticencias: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
   lixo: '<path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/>',
 };
 
@@ -47,7 +49,7 @@ export function icone(nome, classe = "icone") {
 
 export function logoMarca() {
   return svg(
-    '<svg viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#0a5a2a"/><circle cx="32" cy="32" r="17" fill="none" stroke="#00d61f" stroke-width="7"/><rect x="25" y="25" width="14" height="14" rx="3" transform="rotate(45 32 32)" fill="#0a5a2a"/></svg>',
+    '<svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="22" fill="none" stroke="#00a91a" stroke-width="9"/></svg>',
     "logo-marca",
   );
 }
