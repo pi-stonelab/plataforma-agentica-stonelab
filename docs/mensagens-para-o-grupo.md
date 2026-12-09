@@ -787,3 +787,21 @@ Oi. Salvar chama `plataforma.autorizar(EDITAR)` e grava um evento por salvamento
 ### Para o Enrico (QA)
 
 Oi. Dezenove testes novos em `backend/tests/test_criacao_de_agentes.py`: abrir não muda o agente, lista de ações com `EDITAR` só para quem pode, salvar grava a versão e o evento, nada mudou dá 422, público exige teste, Supervisor edita público da área e não privado, 403 para quem vê e não edita (Colaborador e Coordenador no agente de atendimento, Colaborador no agente geral), 403 para Admin, Auditor e Gestor, 404 para agente que não existe ou privado de outra pessoa, 409 para agente desativado, para edição aberta antes de outra ser salva e para salvamentos simultâneos, aprovar e salvar um no outro, e contagem só das automações da própria pessoa.
+
+## Revisão final antes do merge do PR 38 (09/12)
+
+### Para o Marcelo e a Isabel (back-end)
+
+Oi. Revisei o repositório inteiro antes do merge do PR #38 e deixo o que sobrou no back-end, do mais urgente para o menos.
+1. As quatro rotas que o front chama para o Monitoramento (`/monitoramento/resumo`, `/uso-diario`, `/agentes` e `/alertas`) não existem no back-end (KAN-91). Com `?mock=0` a tela mostra erro e o Painel mostra 0 alertas. Os dados já estão em `uso_modelo`, `execucoes_ferramenta` e `auditoria`, e o formato está na seção 6.5 de `frontend/CONTRATO_API.md`. É o requisito de saúde e observabilidade da proposta, e a Sprint 3 fecha em 10/12.
+2. Os achados da seção "Teste da plataforma no navegador" seguem abertos no código de hoje. Confirmei com uma sonda que o 422 do login devolve a senha em `detail[].input`, que 40 senhas erradas seguidas voltam 401 sem limite e que as respostas não levam `Cache-Control`. O `\u0000` no chat continua sem tratamento em `validar_texto`.
+3. No `CLAUDE.md` atualizei só texto de estado que o código já superou: o back-end deixou de ser esqueleto, a API tem 39 operações, o PR #10 foi mergeado, o quadro do banco ganhou `automacoes`, `automacao_execucoes` e `confirmacoes_pendentes`, e o catálogo tem 72 ferramentas ativas. Nenhuma decisão mudou. Se algum trecho estiver errado do ponto de vista de vocês, corrijam direto.
+4. Quem já tem banco local precisa de `ALTER TABLE agentes ADD COLUMN IF NOT EXISTS instrucoes TEXT NOT NULL DEFAULT ''` e `ALTER TABLE automacoes ADD COLUMN IF NOT EXISTS envio JSONB`, ou apaga o banco e roda `python -m app.seed`. As tabelas novas o `create_all` cria sozinho.
+
+### Para a Larissa (interface)
+
+Oi. Com `?mock=0`, a tela de Monitoramento ainda cai em mensagem de erro e o Painel mostra 0 alertas, porque as quatro rotas `/monitoramento/*` não existem no back-end (KAN-91, Marcelo). Para a banca vale combinar se o menu esconde a tela até a rota existir. O `CONTRATO_API.md` agora diz isso só do Monitoramento, porque a Criação guiada já tem as rotas.
+
+### Para o Enrico (QA)
+
+Oi. Quatro testes de `backend/tests/test_regressao_ataques.py` (a01, a02, a03 e a09) seguem pulados com "precisa do back-end (etapa C)", mas o back-end existe e `backend/tests/test_login.py` já cobre token expirado, assinatura trocada, token sem assinatura, perfil no token ignorado, perfil lido do banco a cada pedido e funcionário desligado depois do login. Vale tirar o `skip` ou apagar os marcadores. Em `.github/workflows/ci.yml` não há bloco `permissions:` (sugestão: `permissions: contents: read`) e o `ruff check .` roda com `continue-on-error`, então nunca reprova.

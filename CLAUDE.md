@@ -13,8 +13,8 @@ Prazos: **Sprint 2 em 19/11/2026** (demo ponta a ponta) e **Sprint 3 em 10/12/20
 | 2 Interface | Larissa | Consome nossa API (REST; SSE na Sprint 3) |
 | 3 Agentes e IA | Christopher, Isack | `agentes/` — runtime do agente, roda no mesmo processo do back-end |
 | 4 Ferramentas e Integrações | Pedro Henrique | `ferramentas/` (catálogo, classe `Ferramenta`, executor e fachada do mock) e `mock/` (a Stone simulada, banco sintético) |
-| 5 Back-end e Dados | Marcelo, Isabel | `backend/` (existe o esqueleto com `/health`; login, tabelas e rotas a fazer) |
-| 6 Segurança e Permissões | Brenno | `seguranca/` (PR #10) — perfis, acesso ao agente, guardrails e auditoria (KAN-62) |
+| 5 Back-end e Dados | Marcelo, Isabel | `backend/` (login, conversas, agentes, automações, criação de agentes, conectores, auditoria e `/health`; faltam as rotas de monitoramento, KAN-91) |
+| 6 Segurança e Permissões | Brenno | `seguranca/` (PR #10, mergeado em 12/11) — perfis, acesso ao agente, guardrails e auditoria (KAN-62) |
 | 7 QA | Enrico | Testes, alertas, revisão de PR |
 
 ## Princípio central (arquitetura KAN-31)
@@ -31,10 +31,10 @@ Interface ──REST──► API e login ─► Permissões ─► Orquestrador
 
 | Peça | Quem faz | Situação |
 | --- | --- | --- |
-| API e login, Permissões, Orquestrador, Registro, LLMClient | Back-end | a fazer |
+| API e login, Permissões, Orquestrador, Registro, LLMClient | Back-end | **existe**: `backend/app/` (`auth.py`, `permissoes.py`, `orquestrador.py`, `registro.py`, `llm_client.py` e `rotas/`) |
 | Runtime do agente | Frente 3 | **existe**: `agentes/agente_atendimento/agente.py` (motor) e `agentes/agente_geral/` |
 | Executor | Frente 4 | **existe**: `ferramentas/catalogo.py` + `ferramentas/base.py` |
-| Ferramentas (mocks) | Frente 4 | **existe**: 43 ferramentas em 8 áreas, 11 ativas, lendo o banco de `mock/` |
+| Ferramentas (mocks) | Frente 4 | **existe**: 72 ferramentas em 8 áreas, todas ativas, lendo o banco de `mock/` e, nos conectores, a conta de cada pessoa; as de escrita pedem confirmação em duas fases |
 
 ## O que já existe e como o back-end se liga
 - **`catalogo.executar(nome, args, usuario, ferramentas_do_agente, contexto)`**: confere se a ferramenta é do agente, depois `Ferramenta.executar()` confere nível, área e categoria de dado do cargo (**segunda checagem de permissão**), valida parâmetros, mascara a saída, grava o registro e devolve `{status, dados, mensagem, tipo_erro}`. **Não reescrever.**
@@ -91,7 +91,7 @@ Quem escreve a proposta é o modelo (uma chamada de 60 s, uso em `uso_modelo`); 
 ## Modelo de acesso: duas camadas
 Perfil do usuário **vem do token JWT + banco**, nunca do corpo da requisição nem do prompt.
 
-### Camada 1: acesso ao agente (`seguranca/`, Brenno, PR #10 ainda em revisão)
+### Camada 1: acesso ao agente (`seguranca/`, Brenno, PR #10 mergeado em 12/11)
 | Perfil | Nível | Agentes |
 | --- | --- | --- |
 | `AdminGlobal` | 1 | opera sem ver conteúdo: pausa (deprecar) qualquer agente e vê só os não privados; nunca executa, edita nem convida |
@@ -127,7 +127,7 @@ O back-end monta, para a mesma pessoa, um `seguranca.Usuario` e, se o perfil usa
 ## Contrato de ferramenta (conforme `ferramentas/base.py`)
 Ficha (atributos de classe): `nome`, `area`, `acesso` (`leitura` / `escrita` / `calculo`), `integracoes`, `nivel_minimo`, `areas_permitidas`, `categorias_dados`, `sensibilidade` (`publica` / `interna` / `pessoal` / `sigilosa`), `conteudo_terceiros`, `status` (`ativa` / `inativa` / `planejada`), `parametros` (tipos `texto`, `inteiro`, `decimal`, `data`). Descrição para o modelo fica no `agents.md` de cada ferramenta.
 Retorno: `{status, dados, mensagem, tipo_erro}`. Tipos de erro: `parametro_invalido`, `permissao_negada`, `nao_encontrado`, `ferramenta_inexistente`, `ferramenta_inativa`, `integracao_indisponivel`, `erro_interno`.
-Ferramentas de escrita ficam inativas até existir confirmação em duas etapas (exceção: `solicitar_ferramenta_ausente`). Ativas hoje (11): `consultar_cliente`, `consultar_transacoes_cliente`, `calcular_multa_atraso`, `consultar_endereco_cep`, `solicitar_ferramenta_ausente`, `consultar_liquidacoes_cliente`, `listar_chamados_cliente`, `consultar_historico_contato`, `listar_faturas_em_atraso`, `calcular_parcelas` e `consultar_contatos_lojista`. As ferramentas não vão para o banco (D10).
+Ferramentas de escrita usam confirmação em duas fases (`ferramentas/confirmacoes.py`): o agente monta a prévia, a pessoa confirma e só então a escrita acontece (exceções: `solicitar_ferramenta_ausente` e `entregar_arquivo`). Hoje são 72 ferramentas, todas com `status` `ativa`, e `GET /ferramentas` devolve as fichas das que a pessoa pode usar. As ferramentas não vão para o banco (D10).
 
 ## Stack (simples de propósito)
 | Peça | Para que serve |
@@ -170,16 +170,22 @@ Decisões tomadas:
 | `credenciais_externas` | id_usuario, servico, escopos (JSONB), expira_em, segredos (cifrados): a conta de cada pessoa ligada em Conectores |
 | `pedidos_oauth` | estado_resumo (hash do `state`), id_usuario, servico, escopos, verificador PKCE (cifrado), conta, criado_em, expira_em |
 | `preferencias_de_envio` | id_usuario, rota (por onde o `enviar_email` sai), atualizada_em |
+| `automacoes` | id, dono_id, agente_id, nome, instrucao, frequencia, dias_semana, hora, data_unica, criada_por (tela/chat), envio (JSONB: destinos fixados e se o envio sai sozinho), ativa, motivo_pausa, falhas_seguidas, proxima_execucao |
+| `automacao_execucoes` | id, automacao_id, execucao_id, conversa_id, origem (agenda/manual), situacao, motivo, inicio, fim |
+| `confirmacoes_pendentes` | id, id_usuario, execucao_id, dados_cifrados (a prévia de escrita das automações, cifrada com `CHAVE_CREDENCIAIS`), criada_em |
 | `clientes`, `transacoes` | **não criar**: os dados sintéticos moram no banco de `mock/` (10 tabelas próprias, `MOCK_DATABASE_URL`), criado por `python -m mock.gerar` |
 
 Nota: cargo e carteiras do funcionário vêm do diretório do mock (`buscar_funcionario`). Se `usuarios` guardar cópia, as duas fontes podem divergir. Decidir com Isabel (SEM FONTE). Nome e e-mail reais de colega só se forem necessários (LGPD, mínimo de dados).
 
-Sprint 3: `eventos_erro`, limite de gasto, e editar um agente que já existe (nova linha em `agente_historico`).
+Sprint 3: `eventos_erro` e limite de gasto. Editar um agente que já existe já funciona (`POST /agentes/{id}/edicao`; cada edição salva é uma nova linha em `agente_historico`).
 
 ## Interface (`frontend/`)
 HTML/CSS/JS sem build, com modo mock que já simula todas as rotas. **O contrato das rotas que a interface chama está em `frontend/CONTRATO_API.md`** (formatos de entrada/saída, erros, Sprint 2 x 3). Mudou um formato no back-end → atualizar o contrato e `frontend/js/api.js` no mesmo PR.
 
 ## API (Sprint 2, KAN-60)
+
+A lista abaixo é a da Sprint 2. Em 08/12 a API tem 39 operações; as demais estão em `/docs` e em `frontend/CONTRATO_API.md` (`/agentes/{id}/edicao`, `/automacoes`, `/rascunhos`, `/conectores`, `/integracoes`, `/ferramentas` e a confirmação de escrita em `/conversas/{id}/confirmacoes/{confirmacao_id}`).
+
 ```
 GET  /health
 POST /auth/login                 → {token}
@@ -206,7 +212,7 @@ Quatro pastas de código, cada uma com a sua pergunta. O `CLAUDE.md` de cada pas
 - `ferramentas/` lê o `mock/` e responde: este cargo pode usar esta ferramenta? Este lojista é da carteira dele? O que precisa sair mascarado? Importa `mock/` (`regras`, `consultas`, `banco`).
 - `seguranca/` responde: esta pessoa pode usar este agente? Não importa nenhuma outra pasta.
 - `agentes/` roda um turno de conversa e pede ferramentas ao catálogo. Importa só `ferramentas/` (o motor usa `catalogo`; o terminal usa `governanca` e `dados_sinteticos`). Não importa `mock/` (tem teste) nem `seguranca/`.
-- `backend/` é o único lugar que importa as quatro e liga uma à outra: login, `Plataforma` por pedido, orquestrador, registro e rotas. Hoje só existe o esqueleto.
+- `backend/` é o único lugar que importa as quatro e liga uma à outra: login, `Plataforma` por pedido, orquestrador, registro e rotas.
 
 As quatro portas de um pedido, na ordem:
 1. Quem é você? Token, linha no banco, funcionário `ativo` no diretório. É do back-end.
@@ -219,7 +225,7 @@ O que cada pasta guarda de um pedido: `seguranca/` grava um evento de acesso por
 Vocabulário: `id_cliente` é o nome que o modelo vê para o código do lojista (`M00001`); `codigo` e `id_lojista` são os do banco. Perfil é da camada 1; cargo, nível (N1/N2) e área são da camada 2 e vêm do mock.
 
 ## O que a etapa do back-end precisa fazer
-Lista tirada de `pesquisa/arquitetura.md`, das auditorias e de `agentes/CLAUDE.md`. Os nomes entre crases que ainda não existem (`montar_acesso`, `executar_agente`, `gravar_evento`) são do rascunho da arquitetura e podem mudar. Detalhes de cada ponto em `seguranca/CLAUDE.md` e `agentes/CLAUDE.md`.
+Lista tirada de `pesquisa/arquitetura.md`, das auditorias e de `agentes/CLAUDE.md`. Os nomes `montar_acesso`, `executar_agente` e `gravar_evento` existem hoje em `backend/app/` (`permissoes.py`, `orquestrador.py` e `registro.py`); a lista fica como registro do que o back-end precisa garantir. Detalhes de cada ponto em `seguranca/CLAUDE.md` e `agentes/CLAUDE.md`.
 1. **`montar_acesso` a cada pedido**, em `backend/app/permissoes.py`. Lê a linha de `usuarios` pelo `sub` do token, confere no diretório (`buscar_funcionario`) que a situação é `ativo` (desligado e afastado não entram) e devolve os dois objetos: o `seguranca.Usuario` e o `governanca.Usuario` (por `usuario_do_cargo`; `None` se o perfil não usa ferramentas). Perfil fora de `ROLES`, linha ausente ou inativa: 401 genérico. Banco fora: 503.
 2. **`Plataforma` por pedido + `carregar_agente`.** Nova a cada pedido, com a pessoa cadastrada e os agentes lidos do banco. Nada de `PLATAFORMA` global nem de estado entre pedidos.
 3. **Orquestrador decorado.** `@exige_permissao(Acao.EXECUTAR)` numa função de serviço (`backend/app/orquestrador.py`) que recebe `plataforma`, `usuario`, `agente` e `execucao_id`. A rota chama essa função; o decorator não vai na rota.
@@ -294,7 +300,6 @@ SSE por passo, CRUD de agentes com `agente_historico` e convites, rotas do `Gest
 
 ## Em aberto
 - Decisões e perguntas do Pedro e do grupo estão em `docs/decisoes.md` (inclui as divergências com a KAN-69).
-- Aprovação do PR #10 (`seguranca/`).
 - Forma de abrir a interface na banca: `/app/?mock=0` ou `/docs` (Larissa).
 - Limite de gasto por pessoa (Milene).
 - Lista de ferramentas do agente de atendimento (KAN-55): hoje fixa em 5, sem as 6 novas.

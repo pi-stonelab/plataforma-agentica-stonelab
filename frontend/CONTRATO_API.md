@@ -64,7 +64,7 @@ Não é preciso abrir nenhum arquivo `.js` do front: cada rota, campo, código d
 | 40 | `GET /automacoes/sugestoes` | 4 | `Colaborador` e `Supervisor` | Automações (lista e estado vazio) |
 
 **Com as rotas 1 a 9, Login, Painel e Chat funcionam com o back-end real (demo da Sprint 2).**
-As telas de Criação guiada e Monitoramento mostram uma mensagem de erro enquanto as rotas delas não existirem.
+A tela de Monitoramento mostra uma mensagem de erro enquanto as rotas dela não existirem (a Criação guiada já tem as suas).
 O Painel tolera a falta de `/monitoramento/alertas`: sem ela, mostra "0 alertas".
 A tela Automações mostra uma mensagem de erro enquanto as rotas 32 a 39 não existirem. A lista tolera a falta de `/automacoes/sugestoes`
 (a rota 40): sem ela, esconde a seção de sugestões. O Painel e a barra lateral toleram a falta de `/automacoes/pendencias`: sem ela,
