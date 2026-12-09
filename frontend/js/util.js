@@ -29,6 +29,25 @@ export function h(tag, atributos = {}, ...filhos) {
   return el;
 }
 
+// O modelo escreve **negrito** em Markdown. Só esse trecho vira <strong>; todo o resto continua texto.
+const NEGRITO = /\*\*(?=\S)([^*\n]+?)(?<=\S)\*\*/g;
+
+/** Divide a resposta em pedaços de texto e <strong>, prontos para entrar em h(). Nunca interpreta HTML. */
+export function textoComNegrito(texto) {
+  const original = String(texto ?? "");
+  const partes = [];
+  let fim = 0;
+  for (const achado of original.matchAll(NEGRITO)) {
+    partes.push(original.slice(fim, achado.index), h("strong", {}, achado[1]));
+    fim = achado.index + achado[0].length;
+  }
+  partes.push(original.slice(fim));
+  return partes.filter((parte) => parte !== "");
+}
+
+/** A mesma resposta sem os marcadores, para copiar e colar em outro lugar. */
+export const semNegrito = (texto) => String(texto ?? "").replace(NEGRITO, "$1");
+
 function anexar(el, filhos) {
   for (const filho of filhos.flat(Infinity)) {
     if (filho === null || filho === undefined || filho === false) continue;

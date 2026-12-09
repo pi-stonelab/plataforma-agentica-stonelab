@@ -8,7 +8,7 @@
 import { api, ErroApi } from "../api.js";
 import { CONFIG } from "../config.js";
 import { sessao } from "../sessao.js";
-import { h, formatar } from "../util.js";
+import { h, formatar, textoComNegrito, semNegrito } from "../util.js";
 import { icone } from "../icones.js";
 import { carregando, caixaErro, vazio, trajetoria, itemPassoHumano, textoUso, avisoDeLimite } from "./componentes.js";
 import { itemConversa } from "./painel.js";
@@ -392,10 +392,10 @@ function bolhaAgente(m, conversa, aoConfirmar) {
     h("div", { class: "corpo" },
       h("div", { class: "autoria" }, h("strong", {}, conversa.agente.nome), h("span", { class: "meta" }, formatar.hora(m.criada_em))),
       etiqueta ? h("span", { class: `etiqueta-tipo ${tipo}` }, icone(etiqueta[0]), etiqueta[1]) : null,
-      h("div", { class: "balao" }, m.texto),
+      h("div", { class: "balao" }, textoComNegrito(m.texto)),
       destinoVerAutomacao(m) ? h("a", { class: "botao pequeno primario ver-automacao", href: `#/${destinoVerAutomacao(m)}` }, icone("automacao"), "Ver automação") : null,
       m.confirmacao ? cartaoConfirmacao(m.confirmacao, conversa, aoConfirmar) : null,
-      trajetoria(m.trajetoria, { uso: m.uso, acoes: m.texto ? [botaoCopiar(m.texto)] : [] }),
+      trajetoria(m.trajetoria, { uso: m.uso, acoes: m.texto ? [botaoCopiar(semNegrito(m.texto))] : [] }),
     ),
   );
 }
