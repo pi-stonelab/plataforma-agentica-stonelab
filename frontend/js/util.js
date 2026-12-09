@@ -79,8 +79,10 @@ export const formatar = {
     if (seg < 60) return "agora";
     if (seg < 3600) return `há ${Math.floor(seg / 60)} min`;
     if (seg < 86400) return `há ${Math.floor(seg / 3600)} h`;
-    const dias = Math.floor(seg / 86400);
-    return dias === 1 ? "ontem" : `há ${dias} dias`;
+    // Depois de 24 h conta em dias de calendário, para "ontem" combinar com o grupo "Ontem" das listas.
+    const meiaNoite = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    const dias = Math.round((meiaNoite(new Date()) - meiaNoite(new Date(iso))) / 86400000);
+    return dias <= 1 ? "ontem" : `há ${dias} dias`;
   },
 };
 
