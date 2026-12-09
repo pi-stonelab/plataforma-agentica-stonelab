@@ -179,6 +179,7 @@ Decisões tomadas:
 | `uso_modelo` | usuario, conversa, tokens de entrada e saída, latência, custo simulado |
 | `credenciais_externas` | id_usuario, servico, escopos (JSONB), expira_em, segredos (cifrados): a conta de cada pessoa ligada em Conectores |
 | `pedidos_oauth` | estado_resumo (hash do `state`), id_usuario, servico, escopos, verificador PKCE (cifrado), conta, criado_em, expira_em |
+| `links_de_acesso` | resumo (hash do token do link de login), id_usuario, criado_em, expira_em |
 | `preferencias_de_envio` | id_usuario, rota (por onde o `enviar_email` sai), atualizada_em |
 | `automacoes` | id, dono_id, agente_id, nome, instrucao, frequencia, dias_semana, hora, data_unica, criada_por (tela/chat), envio (JSONB: destinos fixados e se o envio sai sozinho), ativa, motivo_pausa, falhas_seguidas, proxima_execucao |
 | `automacao_execucoes` | id, automacao_id, execucao_id, conversa_id, origem (agenda/manual), situacao, motivo, inicio, fim |
@@ -199,6 +200,8 @@ A lista abaixo é a da Sprint 2. Em 08/12 a API tem 39 operações; as demais es
 ```
 GET  /health
 POST /auth/login                 → {token}
+POST /auth/link                  → 202 (manda o link de acesso por e-mail)
+POST /auth/link/entrar           → {token}
 GET  /me                         → perfil
 GET  /agentes                    → agentes que posso usar
 POST /conversas                  → abre conversa com um agente

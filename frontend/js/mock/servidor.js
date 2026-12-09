@@ -407,6 +407,43 @@ rota("POST", "/auth/login", ({ corpo }) => {
   return { token: `mock.${usuario.id}`, tipo: "bearer" };
 });
 
+// Login por link (CONTRATO_API.md, 5.2a e 5.2b). Sem e-mail de verdade: a tela de login pega o último link
+// pedido por `linkDaDemonstracao`, que faz o papel de abrir o e-mail. Os links ficam só na memória da aba.
+const VALIDADE_DO_LINK_MIN = 15;
+const MENSAGEM_PEDIDO_DE_LINK = "Se o e-mail estiver cadastrado, você vai receber um link de acesso.";
+const MENSAGEM_LINK_INVALIDO = "Este link venceu ou já foi usado. Peça um novo.";
+const linksDaDemo = new Map(); // token → { usuarioId, expira }
+
+function tokenDeLink() {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+const usuarioDoEmail = (email) => USUARIOS.find((u) => u.email.toLowerCase() === String(email || "").trim().toLowerCase());
+
+rota("POST", "/auth/link", ({ corpo }) => {
+  const usuario = usuarioDoEmail(corpo?.email);
+  if (usuario) linksDaDemo.set(tokenDeLink(), { usuarioId: usuario.id, expira: Date.now() + VALIDADE_DO_LINK_MIN * 60000 });
+  return { mensagem: MENSAGEM_PEDIDO_DE_LINK, validade_minutos: VALIDADE_DO_LINK_MIN };
+});
+
+rota("POST", "/auth/link/entrar", ({ corpo }) => {
+  const token = String(corpo?.token || "");
+  const link = linksDaDemo.get(token);
+  linksDaDemo.delete(token);
+  if (!link || link.expira <= Date.now()) throw new ErroApi(401, MENSAGEM_LINK_INVALIDO);
+  for (const [outro, dados] of linksDaDemo) if (dados.usuarioId === link.usuarioId) linksDaDemo.delete(outro);
+  return { token: `mock.${link.usuarioId}`, tipo: "bearer" };
+});
+
+/** O último link pedido para este e-mail e ainda valendo, ou null (o "e-mail" da demonstração). */
+export function linkDaDemonstracao(email) {
+  const usuario = usuarioDoEmail(email);
+  if (!usuario) return null;
+  const doUsuario = [...linksDaDemo].filter(([, dados]) => dados.usuarioId === usuario.id && dados.expira > Date.now());
+  return doUsuario.at(-1)?.[0] ?? null;
+}
+
 rota("GET", "/me", ({ usuario }) => me(usuario));
 
 rota("GET", "/agentes", ({ usuario }) =>
@@ -639,7 +676,7 @@ rota("GET", "/monitoramento/uso-diario", ({ usuario, q }) => monitoramento("uso-
 rota("GET", "/monitoramento/agentes", ({ usuario, q }) => monitoramento("agentes", usuario, diasDe(q)));
 rota("GET", "/monitoramento/alertas", ({ usuario }) => alertas(usuario));
 
-const ROTAS_PUBLICAS = ["/health", "/auth/login"];
+const ROTAS_PUBLICAS = ["/health", "/auth/login", "/auth/link", "/auth/link/entrar"];
 
 /** Ponto de entrada usado por api.js em modo mock. */
 export async function atender(metodo, caminhoCompleto, corpo, token) {

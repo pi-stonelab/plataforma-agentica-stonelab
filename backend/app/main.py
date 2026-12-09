@@ -31,6 +31,7 @@ from app.rotas import (
     conectores,
     conversas,
     ferramentas,
+    link_de_acesso,
     monitoramento,
     rascunhos,
     saude,
@@ -90,6 +91,7 @@ def automacao_invalida(_pedido: Request, erro: AutomacaoInvalida) -> JSONRespons
 
 app.include_router(saude.router)
 app.include_router(auth.router)
+app.include_router(link_de_acesso.router)
 app.include_router(agentes.router)
 app.include_router(conversas.router)
 app.include_router(automacoes.router)

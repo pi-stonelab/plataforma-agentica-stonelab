@@ -11,7 +11,7 @@ cd frontend
 python -m http.server 5500
 ```
 Abra <http://localhost:5500>. Por padrão roda em **modo demonstração (mock)**: tudo funciona sem back-end,
-com dados sintéticos guardados no navegador. Clique numa das contas da tela de login (senha `stone123`).
+com dados sintéticos guardados no navegador. Clique numa das contas da tela de login e depois em "Abrir o e-mail da demonstração" (no mock, o link de acesso não sai do navegador).
 
 | Endereço | Efeito |
 | --- | --- |

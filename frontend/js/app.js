@@ -1,7 +1,8 @@
 // Ponto de entrada: rotas por hash, barra lateral e sessão.
 //
 // Rotas:
-//   #/login                     tela de login
+//   #/login                     tela de login (pede o link de acesso por e-mail)
+//   #/login?token=<token>       volta do link do e-mail: o token sai da barra de endereço na hora e vira a sessão
 //   #/painel                    Painel inicial (agentes e resumo)
 //   #/chat                      lista de conversas
 //   #/chat/<conversaId>         uma conversa
@@ -237,8 +238,18 @@ async function roteador() {
   const [rota = "painel", ...resto] = caminho.split("/").filter(Boolean);
   const consulta = new URLSearchParams(busca);
 
+  // Link de acesso: o token sai da barra de endereço (e do histórico) antes de qualquer outra coisa.
+  let tokenDoLink = null;
+  if (rota === "login" && consulta.has("token")) {
+    tokenDoLink = consulta.get("token");
+    history.replaceState(null, "", "#/login");
+  }
+
   if (!sessao.token) {
-    limpar(raiz).append(telaLogin({ aoEntrar: () => ir("painel") }));
+    const tela = telaLogin({ aoEntrar: () => ir("painel"), tokenDoLink });
+    limpar(raiz).append(tela.elemento);
+    limparTelaAnterior = tela.limpar;
+    document.title = "Entrar · Stonelab";
     if (rota !== "login") history.replaceState(null, "", "#/login");
     return;
   }
