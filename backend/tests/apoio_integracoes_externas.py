@@ -593,20 +593,23 @@ class TelegramDeTeste:
 
     def __init__(self):
         self.enviadas = []
-        self.mensagens_do_bot = []  # o que as pessoas escreveram ao bot (getUpdates)
+        self.mensagens_do_bot = []  # o que as pessoas escreveram ao bot (getUpdates), ainda não confirmado
+        self._ultimo_update = 900
+        self._chats_privados = set()  # quem já escreveu ao bot, mesmo depois de confirmado
 
     def pessoa_escreve(self, texto, chat_id=555000111, tipo="private", nome="Ana"):
         """A pessoa abre o link do bot e toca em Iniciar (ou escreve algo)."""
-        numero = len(self.mensagens_do_bot) + 1
+        self._ultimo_update += 1  # como no Telegram, o update_id só cresce
+        self._chats_privados.add(str(chat_id))
+        numero = self._ultimo_update - 900
         self.mensagens_do_bot.append(
-            {"update_id": 900 + numero, "message": {"message_id": numero, "text": texto, "date": 1700000000,
+            {"update_id": self._ultimo_update, "message": {"message_id": numero, "text": texto, "date": 1700000000,
                                                     "chat": {"id": chat_id, "type": tipo, "first_name": nome}}}
         )
 
     def _chats_do_bot(self):
         """Os grupos em que o bot está e os chats privados de quem já escreveu para ele."""
-        privados = {str(m["message"]["chat"]["id"]) for m in self.mensagens_do_bot}
-        return {"-1001234567890", "987654321"} | privados
+        return {"-1001234567890", "987654321"} | self._chats_privados
 
     def __call__(self, pedido):
         prefixo = f"/bot{TELEGRAM_TOKEN}/"
@@ -616,8 +619,11 @@ class TelegramDeTeste:
         if metodo == "getMe":
             return resposta_json({"ok": True, "result": {"id": 123456789, "is_bot": True, "first_name": "Plataforma",
                                                          "username": TELEGRAM_BOT}})
-        if metodo == "getUpdates":
-            return resposta_json({"ok": True, "result": list(self.mensagens_do_bot)})
+        if metodo == "getUpdates":  # `offset` confirma (apaga) tudo antes dele; `limit` corta o lote
+            offset = int(pedido.consulta.get("offset", ["0"])[0])
+            limite = int(pedido.consulta.get("limit", ["100"])[0])
+            self.mensagens_do_bot[:] = [m for m in self.mensagens_do_bot if m["update_id"] >= offset]
+            return resposta_json({"ok": True, "result": self.mensagens_do_bot[:limite]})
         if metodo == "getChat":
             chat_id = pedido.consulta.get("chat_id", [""])[0]
             if chat_id not in self._chats_do_bot():

@@ -388,6 +388,25 @@ def test_codigo_de_outra_pessoa_grupo_vencido_e_reusado_nao_vinculam(telegram):
     assert TELEGRAM.conferir(ANA) is False  # uso único: reenviar o mesmo /start não vincula de novo
 
 
+def test_fila_cheia_de_mensagens_antigas_nao_esconde_o_start_de_quem_chega_depois(telegram):
+    _, dados = telegram
+    for numero in range(150):  # mais do que um `getUpdates` entrega de uma vez
+        dados.pessoa_escreve(f"oi {numero}", chat_id=700000000 + numero)
+    codigo = _codigo_do_link(TELEGRAM.vincular(ANA))
+    dados.pessoa_escreve(f"/start {codigo}", chat_id=555000111)
+    assert TELEGRAM.conferir(ANA) is True and TELEGRAM.chat_vinculado(ANA) == "555000111"
+    assert dados.mensagens_do_bot == []  # tudo lido foi confirmado ao Telegram: a fila não volta a encher
+
+
+def test_conferir_de_uma_pessoa_vincula_o_chat_do_dono_de_cada_codigo(telegram):
+    _, dados = telegram
+    codigo_da_ana = _codigo_do_link(TELEGRAM.vincular(ANA))
+    dados.pessoa_escreve(f"/start {codigo_da_ana}", chat_id=555000111)
+    assert TELEGRAM.conferir("F0002") is False and TELEGRAM.chat_vinculado("F0002") is None
+    assert TELEGRAM.chat_vinculado(ANA) == "555000111"  # o código é da Ana: o chat vai para ela, e para mais ninguém
+    assert TELEGRAM.conferir(ANA) is True
+
+
 def test_codigo_vencido_nao_vincula(telegram, monkeypatch):
     _, dados = telegram
     codigo = _codigo_do_link(TELEGRAM.vincular(ANA))

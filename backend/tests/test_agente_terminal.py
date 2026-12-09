@@ -298,6 +298,32 @@ class TestPreviasNoTerminal(unittest.TestCase):
         self.assertNotIn(next(c["email"] for c in contatos if c["papel"] == "financeiro"), texto)
         self.assertRegex(texto, r"Para: \S\*\*\*@lojistas\.example \(financeiro de M00001\)")
 
+    def _previa_para_endereco_digitado(self, endereco="parceiro@empresa.example"):
+        from ferramentas import catalogo
+
+        argumentos = {"endereco": endereco, "assunto": "Reunião", "corpo": "Podemos falar amanhã?"}
+        resposta = catalogo.executar("enviar_email", argumentos, self.ana, ("enviar_email",))
+        self.assertEqual(resposta["status"], "ok", resposta)
+
+    def _revisar(self, respostas):
+        linhas, entradas = [], iter(respostas)
+        terminal.revisar_previas(self.ana, ler=lambda _pergunta: next(entradas), escrever=linhas.append)
+        return "\n".join(linhas)
+
+    def test_endereco_digitado_aparece_e_se_confirma_digitando_de_novo(self):
+        self._previa_para_endereco_digitado()
+        texto = self._revisar(["s", " Parceiro@Empresa.example "])
+        self.assertIn("Para (endereço digitado): parceiro@empresa.example", texto)
+        self.assertNotIn("None", texto)
+        self.assertEqual([e["para"] for e in enviadas()], ["parceiro@empresa.example"])
+        self.assertEqual(confirmacoes.pendentes(self.ana), [])
+
+    def test_endereco_digitado_errado_nao_envia_e_a_previa_continua(self):
+        self._previa_para_endereco_digitado()
+        self._revisar(["s", "outro@empresa.example"])
+        self.assertEqual(enviadas(), [])
+        self.assertEqual(len(confirmacoes.pendentes(self.ana)), 1)
+
 
 class TestSegundosPorTurno(unittest.TestCase):
     def test_sem_valor_ou_invalido_vale_o_teto_do_motor(self):

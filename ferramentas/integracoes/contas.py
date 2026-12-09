@@ -23,7 +23,7 @@ Nada aqui devolve token, senha ou chat: só o que a tela mostra (nome da conta, 
 import os
 from dataclasses import dataclass, replace
 
-from ferramentas.integracoes import credenciais, envio_de_email
+from ferramentas.integracoes import credenciais, envio_de_email, oauth
 from ferramentas.integracoes.email import smtp_proprio
 from ferramentas.integracoes.google_workspace import conector as google
 from ferramentas.integracoes.jira import conector as jira
@@ -377,27 +377,39 @@ def autorizar(id_usuario, conta, com_escrita=False, com_leitura_de_emails=False,
     return conta.conector.autorizar_escopos(id_usuario, escopos, conta.nome, ambiente)
 
 
-def concluir_retorno(conector, estado_da_autorizacao, codigo, ambiente=os.environ):
+def concluir_retorno(conector, estado_da_autorizacao, codigo, antes_de_guardar=None, ambiente=os.environ):
     """Troca o código do retorno do serviço pelo token da pessoa e marca o cartão como ligado agora.
 
-    Devolve `(id_usuario, nome do cartão)` da pessoa dona do `state` (o cartão é None se ele não é deste serviço).
-    `AutorizacaoRecusada` se o `state` ou o código não valem."""
-    pedido, credencial = conector.fluxo(ambiente).concluir_do_estado(estado_da_autorizacao, codigo)
-    conta = buscar(pedido.conta)
-    if conta is None or conta.conector is not conector:
-        return pedido.id_usuario, None
-    ligadas = dict(credencial.extras.get("desde", {}))
-    ligadas.setdefault(conta.nome, credenciais.agora().isoformat())
-    credenciais.provedor().guardar(
-        pedido.id_usuario, conector.nome, replace(credencial, extras={**credencial.extras, "desde": ligadas})
-    )
-    return pedido.id_usuario, conta.nome
+    Devolve `(id_usuario, nome do cartão)` da pessoa dona do `state`. `AutorizacaoRecusada` se o `state` ou o código
+    não valem, ou se o cartão do pedido não é deste serviço; nesses casos nada é guardado.
+    `antes_de_guardar(id_usuario, nome do cartão)` roda logo antes de guardar (a auditoria): se levantar, nada fica."""
+
+    def preparar(pedido, credencial):
+        conta = buscar(pedido.conta)
+        if conta is None or conta.conector is not conector:
+            raise oauth.AutorizacaoRecusada(oauth.MENSAGEM_ESTADO_INVALIDO, "pedido_invalido")
+        if antes_de_guardar is not None:
+            antes_de_guardar(pedido.id_usuario, conta.nome)
+        ligadas = dict(credencial.extras.get("desde", {}))
+        ligadas.setdefault(conta.nome, credenciais.agora().isoformat())
+        return replace(credencial, extras={**credencial.extras, "desde": ligadas})
+
+    pedido, _ = conector.fluxo(ambiente).concluir_do_estado(estado_da_autorizacao, codigo, preparar)
+    return pedido.id_usuario, buscar(pedido.conta).nome
 
 
 def _escopos_do_cartao(conta):
     """Os escopos do cartão e os mais amplos que já os cobrem (sair do cartão tira todos)."""
     amplos = {maior for escopo in conta.escopos for maior in conta.conector.mais_amplos.get(escopo, ())}
     return conta.escopos | amplos
+
+
+def tem_algo_para_desconectar(id_usuario, conta, ambiente=os.environ):
+    """True se `desconectar` teria algo a tirar (a rota confere antes, para auditar só o que vai acontecer)."""
+    if conta.forma == SMTP or conta.forma == TELEGRAM:
+        return conectada(id_usuario, conta, ambiente)
+    credencial = _credencial(id_usuario, conta)
+    return credencial is not None and bool(credencial.escopos & _escopos_do_cartao(conta))
 
 
 def desconectar(id_usuario, conta, ambiente=os.environ):
