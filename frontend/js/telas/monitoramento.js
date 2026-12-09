@@ -49,7 +49,7 @@ export function telaMonitoramento() {
       corpo.replaceChildren(
         indicadores(resumo),
         h("p", { class: "nota-custo", role: "note" }, icone("info"), resumo.aviso_custo || AVISO_DO_CUSTO),
-        h("div", { class: "grade colunas-2", style: { gridTemplateColumns: "minmax(0, 1.6fr) minmax(0, 1fr)" } },
+        h("div", { class: "grade colunas-2 grade-grafico" },
           h("section", { class: "cartao" },
             h("div", { class: "cartao-titulo" },
               h("h2", {}, estado.metrica === "custo" ? "Custo por dia" : "Execuções por dia"),

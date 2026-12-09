@@ -9,6 +9,9 @@ const DESENHOS = {
   chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>',
   criar: '<path d="M9 11l2 2 4-4"/><path d="M4 6h3M4 12h1M4 18h3"/><rect x="9" y="3" width="12" height="18" rx="2"/>',
   monitor: '<path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/>',
+  sol: '<circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1 12h2M21 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4"/>',
+  lua: '<path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/>',
+  computador: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>',
   sair: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/>',
   robo: '<rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01M9 17h6"/>',
   mais: '<path d="M12 5v14M5 12h14"/>',
@@ -38,6 +41,8 @@ const DESENHOS = {
   direita: '<path d="M9 6l6 6-6 6"/>',
   baixo: '<path d="M6 9l6 6 6-6"/>',
   editar: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+  copiar: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>',
+  reticencias: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
   lixo: '<path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/>',
 };
 
@@ -47,7 +52,7 @@ export function icone(nome, classe = "icone") {
 
 export function logoMarca() {
   return svg(
-    '<svg viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#0a5a2a"/><circle cx="32" cy="32" r="17" fill="none" stroke="#00d61f" stroke-width="7"/><rect x="25" y="25" width="14" height="14" rx="3" transform="rotate(45 32 32)" fill="#0a5a2a"/></svg>',
+    '<svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="22" fill="none" stroke="#00a91a" stroke-width="9"/></svg>',
     "logo-marca",
   );
 }

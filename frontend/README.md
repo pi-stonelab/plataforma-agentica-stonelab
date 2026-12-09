@@ -1,6 +1,6 @@
 # Interface (frontend)
 
-Interface da plataforma agêntica: **Painel**, **Chat**, **Criação guiada de agentes**, **Monitoramento** (slide 9 da Sprint 1), **Conectores** (contas externas de cada pessoa) e **Automações** (agentes que rodam sozinhos, na agenda da pessoa).
+Interface da plataforma agêntica: **Início** (rota `#/painel`), **Conversas** (rota `#/chat`), **Criação guiada de agentes**, **Monitoramento** (slide 9 da Sprint 1), **Conectores** (contas externas de cada pessoa) e **Automações** (agentes que rodam sozinhos, na agenda da pessoa).
 
 HTML, CSS e JavaScript puros, sem build e sem Node: abre em qualquer navegador.
 
@@ -19,6 +19,7 @@ com dados sintéticos guardados no navegador. Clique numa das contas da tela de 
 | `?mock=0` | Usa o back-end real na mesma origem |
 | `?mock=0&api=http://localhost:8000` | Back-end real em outra origem (precisa de CORS, ver `CONTRATO_API.md`) |
 | `?sse=1` | Chat com um evento por passo (Sprint 3) |
+| `#/chat/novo/<agenteId>?texto=<pergunta>` | Abre uma conversa nova com a pergunta já escrita; com `&enviar=1`, envia sozinha (é o que a caixa de pergunta do Início usa) |
 
 A escolha fica guardada no navegador. "Reiniciar demo", na barra lateral, apaga conversas e agentes criados no mock.
 
@@ -52,15 +53,17 @@ O mock (`js/mock/servidor.js`) é uma implementação de referência desse contr
 ```
 frontend/
   index.html
-  css/estilo.css           # tokens de cor (verde Stone), modo escuro, responsivo
+  css/estilo.css           # tokens (cor, raio, fonte), modo escuro, responsivo, alvos de toque de 44 px
+  fonts/                   # Figtree (variável, latin) hospedada aqui; licença OFL em fonts/OFL.txt
   js/
     app.js                 # rotas por hash e barra lateral
     api.js                 # ÚNICO lugar que chama o back-end (uma função por rota)
     config.js              # mock / URL da API / SSE
     sessao.js              # token (sessionStorage) e perfil
     util.js                # h() para montar HTML com segurança, formatação
+    tema.js                # tema Automático, Claro ou Escuro (a escolha fica no navegador)
     icones.js
-    telas/                 # login, painel, chat, criacao, monitoramento, conectores, dialogo, dialogoConectar, dialogoSmtp, tutoriaisSmtp, componentes,
+    telas/                 # login, painel, perguntaInicio, sugestoesDePergunta, chat, criacao, monitoramento, conectores, dialogo, dialogoConectar, dialogoSmtp, tutoriaisSmtp, componentes,
                            # automacoes (escolhe a visão), automacoesLista, automacaoFormulario, automacaoDetalhe, automacaoPecas (peças e textos comuns)
     mock/                  # back-end simulado (só para o modo mock)
       servidor.js          # rotas do contrato
@@ -76,6 +79,15 @@ frontend/
 ```
 
 Mudou alguma ficha em `ferramentas/`? Rode `python frontend/scripts/gerar_catalogo_mock.py` (da raiz) para atualizar o mock. Atenção: a cópia atual (41 fichas) está atrás do catálogo (59: renomes como `ticket` → `chamado`, ferramentas novas do CRM e do SQL). Regenerar muda as ferramentas que a criação guiada e o motor do mock conhecem, então faça isso num PR próprio, junto com o ajuste do motor.
+
+## Visual e acessibilidade
+- Neutro, com um acento verde (`--marca-escura`). O verde vivo da marca (`--marca`) aparece só no logo, nunca em texto. Tudo vem de tokens no `:root`; o modo escuro só os redefine.
+- Tema: **Automático** (segue o sistema), **Claro** ou **Escuro**, na linha "Tema" do rodapé da barra lateral e no "Mais" do celular. A escolha fica no `localStorage` (`stonelab.tema`) e o `index.html` a aplica antes da primeira pintura. As variáveis do escuro existem em dois blocos iguais no `estilo.css` (`prefers-color-scheme` e `[data-tema="escuro"]`): mudou um, mude o outro.
+- O passo a passo do agente fala em português simples ("Usou a ferramenta X", "Preparou uma ação para você confirmar"). O rastro técnico (LER/USAR, nome e status de cada passo) fica atrás do botão **Detalhes técnicos**, e a escolha é lembrada no navegador.
+- As ideias de pergunta do Início (`sugestoesDePergunta.js`) só mostram o que o agente escolhido consegue fazer: cada ideia declara as ferramentas que usa e some se o agente não as tem ou se o cargo não as libera (`GET /ferramentas`). Três por vez, com pelo menos uma automação (ícone de relógio) quando houver; "Outras ideias" passa para as próximas e a ordem muda a cada visita. Clicar só preenche a caixa: a automação continua exigindo a confirmação do cartão. A troca é manual de propósito, porque conteúdo que muda sozinho precisa de botão de pausa (WCAG 2.2.2).
+- Na resposta do agente, só o `**negrito**` do Markdown é convertido (`textoComNegrito`, em `util.js`); o resto segue como texto puro e nunca como HTML. "Copiar resposta" copia sem os asteriscos.
+- A confirmação de ação aparece como o cartão **Revise antes de enviar**: campos conferíveis, motivo de o botão estar desligado e recibo depois de decidir. O contrato com o back-end não mudou.
+- Texto com contraste de pelo menos 4,5:1 nos dois temas e contorno de campo com 3:1. Em telas de toque, botões, campos e filtros têm no mínimo 44 px. O foco do teclado é sempre visível e os movimentos respeitam `prefers-reduced-motion`.
 
 ## Regras de segurança no front
 - Texto vindo da API (respostas do agente, nomes) entra sempre como texto (`textContent` via `h()`), **nunca** como HTML.
