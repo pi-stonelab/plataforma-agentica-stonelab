@@ -890,6 +890,13 @@ def test_tokens_por_uso_crescem_com_as_ferramentas_ate_o_teto_do_motor():
     assert 25_000 <= criacao.tokens_por_uso(5) <= 35_000
 
 
+def test_custo_por_uso_cobra_a_entrada_e_a_saida_de_cada_passo():
+    """Cada passo tem 3.000 tokens de entrada (R$ 5 por milhão) e 100 de saída (R$ 25 por milhão): R$ 0,0175."""
+    assert criacao.passos_por_uso(5) == 9
+    assert criacao.custo_por_uso(5) == pytest.approx(9 * 0.0175)
+    assert criacao.custo_por_uso(6) == criacao.custo_por_uso(40) == pytest.approx(10 * 0.0175)
+
+
 def test_caractere_de_controle_tambem_sai_do_texto_da_automacao(ambiente):
     """Em 08/12, no Postgres, a instrução com 0x00 deu erro 500 (e a auditoria já tinha registrado a criação)."""
     resposta = ambiente.cliente.post(

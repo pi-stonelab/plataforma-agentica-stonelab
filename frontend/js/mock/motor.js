@@ -5,7 +5,7 @@
 // e chamam as mesmas "ferramentas" com os mesmos dados sintéticos. Serve para a interface
 // ser construída e demonstrada antes de o back-end ficar pronto.
 
-import { CLIENTES, TRANSACOES, ENDERECOS, CLIENTE_COM_FALHA, PRECO_POR_1K_TOKENS } from "./dados.js";
+import { CLIENTES, TRANSACOES, ENDERECOS, CLIENTE_COM_FALHA, custoSimulado } from "./dados.js";
 import { ficha, motivoBloqueio, clienteNoEscopo } from "./permissoes.js";
 
 const MAX_PASSOS = 8;
@@ -404,6 +404,6 @@ export function calcularUso(chamadas) {
     saida += 45 + Math.floor(Math.random() * 90);
     latencia += 450 + Math.floor(Math.random() * 900);
   }
-  const custo = Math.round(((entrada + saida) / 1000) * PRECO_POR_1K_TOKENS * 10000) / 10000;
+  const custo = Math.round(custoSimulado(entrada, saida) * 10000) / 10000;
   return { chamadas_modelo: chamadas, tokens_entrada: entrada, tokens_saida: saida, latencia_ms: latencia, custo };
 }

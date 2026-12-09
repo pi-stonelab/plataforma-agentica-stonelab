@@ -3,7 +3,7 @@
 // (agentes/criacao/proposta.py); aqui são regras por palavra-chave sobre o catálogo do mock.
 
 import { ficha as fichaFerramenta, motivoBloqueio } from "./permissoes.js";
-import { PRECO_POR_1K_TOKENS } from "./dados.js";
+import { custoSimulado } from "./dados.js";
 
 const semAcento = (t) => t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
@@ -22,6 +22,7 @@ export const MAPA_DADOS = [
 const USOS_PADRAO = 50;
 const MINUTOS_POUPADOS_POR_USO = 15;
 const TOKENS_POR_PASSO = 3100; // medido com o Qwen3 (criacao_de_agentes.TOKENS_POR_PASSO)
+const TOKENS_DE_SAIDA_POR_PASSO = 100; // estimativa, como no back-end
 const PASSOS_SEM_FERRAMENTA = 4;
 const MAXIMO_DE_PASSOS = 10;
 const PERGUNTA_DO_AJUSTE_VAGO = "O que você quer melhorar? Posso deixar o roteiro mais curto, mudar o jeito de falar ou trocar as ferramentas.";
@@ -151,15 +152,22 @@ export function completarFicha(ficha, u2, usosMes) {
     removidas,
     risco,
     usos_mes_estimados: usosMes,
-    custo_estimado_mes: Math.round(((usosMes * tokensPorUso(detalhes)) / 1000) * PRECO_POR_1K_TOKENS * 100) / 100,
+    custo_estimado_mes: Math.round(usosMes * custoPorUso(detalhes) * 100) / 100,
     economia_horas_mes: Math.round((usosMes * MINUTOS_POUPADOS_POR_USO) / 60),
     permissoes: { ok: detalhes.every((f) => f.liberada), avisos },
   };
 }
 
 /** Um passo do motor por ferramenta, além da leitura e da resposta, até o teto de passos. */
-const tokensPorUso = (detalhes) =>
-  TOKENS_POR_PASSO * Math.min(MAXIMO_DE_PASSOS, PASSOS_SEM_FERRAMENTA + detalhes.filter((f) => f.nome !== FERRAMENTA_QUE_FALTA).length);
+const passosPorUso = (detalhes) =>
+  Math.min(MAXIMO_DE_PASSOS, PASSOS_SEM_FERRAMENTA + detalhes.filter((f) => f.nome !== FERRAMENTA_QUE_FALTA).length);
+
+/** O custo de um uso, com a entrada e a saída de cada passo cobradas pelo seu preço. */
+const custoPorUso = (detalhes) => {
+  const passos = passosPorUso(detalhes);
+  const tokensDeSaida = passos * TOKENS_DE_SAIDA_POR_PASSO;
+  return custoSimulado(passos * TOKENS_POR_PASSO - tokensDeSaida, tokensDeSaida);
+};
 
 /** A ficha de um agente que já existe, no formato simples do rascunho: é de onde a edição parte. */
 const fichaSimplesDoAgente = (agente) => ({

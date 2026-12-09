@@ -6,6 +6,14 @@ import { h, formatar, ROTULOS } from "../util.js";
 import { icone } from "../icones.js";
 import { carregando, caixaErro, vazio, medidorGasto } from "./componentes.js";
 
+// O back-end manda o texto em `aviso_custo`; este é o de reserva, se uma versão antiga não mandar.
+const AVISO_DO_CUSTO = "Valores aproximados: o modelo roda em servidor próprio, então o custo é simulado a partir dos tokens de cada chamada.";
+
+// O custo é simulado e uma conversa custa frações de centavo. Abaixo de R$ 1 a tela mostra até 4 casas, para o gasto
+// aparecer crescendo; de R$ 1 para cima, 2 casas como no resto da plataforma.
+const moedaFina = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL", minimumFractionDigits: 2, maximumFractionDigits: 4 });
+const moeda = (valor) => (Math.abs(Number(valor)) < 1 ? moedaFina.format(Number(valor) || 0) : formatar.moeda(valor));
+
 const NS = "http://www.w3.org/2000/svg";
 const s = (tag, atributos = {}, ...filhos) => {
   const el = document.createElementNS(NS, tag);
@@ -33,13 +41,14 @@ export function telaMonitoramento() {
       const [resumo, diario, agentes, alertas] = await Promise.all([
         api.resumoUso(estado.dias), api.usoDiario(estado.dias), api.usoPorAgente(estado.dias), api.alertas(),
       ]);
-      subtitulo.textContent = `${resumo.rotulo_escopo} · últimos ${resumo.dias} dias. Custos com preço simulado por token (o modelo é local).`;
+      subtitulo.textContent = `${resumo.rotulo_escopo} · últimos ${resumo.dias} dias.`;
       const graficoLugar = h("div");
       const desenharGrafico = () => graficoLugar.replaceChildren(grafico(diario, estado.metrica, (d) => { dica = d; }));
       desenharGrafico();
 
       corpo.replaceChildren(
         indicadores(resumo),
+        h("p", { class: "nota-custo", role: "note" }, icone("info"), resumo.aviso_custo || AVISO_DO_CUSTO),
         h("div", { class: "grade colunas-2", style: { gridTemplateColumns: "minmax(0, 1.6fr) minmax(0, 1fr)" } },
           h("section", { class: "cartao" },
             h("div", { class: "cartao-titulo" },
@@ -87,10 +96,10 @@ function indicadores(r) {
   const tile = (rotulo, valor, detalhe, extra = null) =>
     h("div", { class: "cartao indicador" }, h("span", { class: "rotulo" }, rotulo), h("span", { class: "valor" }, valor), extra, h("span", { class: "detalhe" }, detalhe));
   return h("div", { class: "grade colunas-4" },
-    tile("Seu gasto no mês", formatar.moeda(r.gasto_mes),
-      r.limite_mes ? `${formatar.pct(fracao)} de ${formatar.moeda(r.limite_mes)} · aviso em 80%` : "sem limite",
+    tile("Seu gasto no mês", moeda(r.gasto_mes),
+      r.limite_mes ? `${formatar.pct(fracao)} de ${moeda(r.limite_mes)} · aviso em 80%` : "sem limite",
       r.limite_mes ? medidorGasto(r.gasto_mes, r.limite_mes) : null),
-    tile("Execuções", formatar.numero(r.execucoes), `${formatar.moeda(r.custo_periodo)} no período`),
+    tile("Execuções", formatar.numero(r.execucoes), `${moeda(r.custo_periodo)} no período`),
     tile("Taxa de erro", formatar.pct(r.taxa_erro, 1), `${formatar.numero(r.erros)} execuções com falha`),
     tile("Latência média", formatar.ms(r.latencia_media_ms), `${formatar.numero(r.chamadas_modelo)} chamadas · ${formatar.numero(r.tokens_entrada + r.tokens_saida)} tokens`),
   );
@@ -107,7 +116,7 @@ function grafico(dados, metrica, guardarDica) {
   const max = niceMax(Math.max(...valores, 0));
   const passo = larguraUtil / dados.length;
   const larguraBarra = Math.max(Math.min(passo - 2, 28), 2);
-  const formatarValor = metrica === "custo" ? (v) => formatar.moeda(v) : (v) => formatar.numero(v);
+  const formatarValor = metrica === "custo" ? (v) => moeda(v) : (v) => formatar.numero(v);
 
   const dica = h("div", { class: "grafico-dica", role: "tooltip", hidden: true });
   document.body.append(dica);
@@ -119,7 +128,7 @@ function grafico(dados, metrica, guardarDica) {
     const y = m.topo + alturaUtil - (v / max) * alturaUtil;
     raizSvg.append(
       s("line", { class: "grade-linha", x1: m.esq, x2: L - m.dir, y1: y, y2: y }),
-      s("text", { class: "eixo-texto", x: m.esq - 8, y: y + 4, "text-anchor": "end" }, metrica === "custo" ? formatar.moeda(v).replace(/,00$/, "") : formatar.numero(Math.round(v))),
+      s("text", { class: "eixo-texto", x: m.esq - 8, y: y + 4, "text-anchor": "end" }, metrica === "custo" ? moeda(v).replace(/,00$/, "") : formatar.numero(Math.round(v))),
     );
   }
   const cadaQuantos = dados.length > 10 ? 5 : 1;
@@ -173,7 +182,7 @@ function tabelaDiaria(dados) {
         h("thead", {}, h("tr", {}, h("th", {}, "Dia"), h("th", { class: "num" }, "Execuções"), h("th", { class: "num" }, "Erros"), h("th", { class: "num" }, "Tokens"), h("th", { class: "num" }, "Custo"))),
         h("tbody", {}, [...dados].reverse().map((d) => h("tr", {},
           h("td", {}, formatar.dia(d.dia)), h("td", { class: "num" }, formatar.numero(d.execucoes)), h("td", { class: "num" }, formatar.numero(d.erros)),
-          h("td", { class: "num" }, formatar.numero(d.tokens)), h("td", { class: "num" }, formatar.moeda(d.custo)),
+          h("td", { class: "num" }, formatar.numero(d.tokens)), h("td", { class: "num" }, moeda(d.custo)),
         ))),
       ),
     ),
@@ -203,7 +212,7 @@ function tabelaAgentes(agentes) {
           h("td", { class: "num" }, formatar.pct(a.taxa_sucesso, 1)),
           h("td", { class: "num" }, formatar.ms(a.latencia_media_ms)),
           h("td", { class: "num" }, formatar.numero(a.tokens)),
-          h("td", { class: "num" }, formatar.moeda(a.custo)),
+          h("td", { class: "num" }, moeda(a.custo)),
           h("td", {}, a.ultimo_uso ? formatar.dia(a.ultimo_uso) : "—"),
         );
       })),

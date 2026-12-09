@@ -49,6 +49,13 @@ class Configuracao(BaseSettings):
     # uma rodada real com o Qwen. O chat segue em MAX_PASSOS (10).
     automacoes_max_passos: int = Field(default=15, ge=1, le=PASSOS_MAXIMOS_POR_TURNO)
 
+    # Limite de gasto do mês por pessoa, no custo simulado (R$). É só aviso (80% e 100%): nada é bloqueado. 0 desliga o
+    # limite do perfil. AdminGlobal, Auditor e GestorDeAcessos não têm limite.
+    # Padrões estimados pelo grupo em 09/12: uso intenso do perfil x 1,5 (conta em docs/monitoramento-custo-dos-tokens.md).
+    # [DECIDIR (Milene, frente 1): confirmar os valores e o que acontece em 100%.]
+    limite_gasto_colaborador: float = Field(default=70.0, ge=0)
+    limite_gasto_supervisor: float = Field(default=85.0, ge=0)
+
     # Cloudflare Access: SecretStr esconde o valor em prints e logs.
     cf_access_client_id: SecretStr | None = None
     cf_access_client_secret: SecretStr | None = None

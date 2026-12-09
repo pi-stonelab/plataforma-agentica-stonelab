@@ -13,7 +13,7 @@ Prazos: **Sprint 2 em 19/11/2026** (demo ponta a ponta) e **Sprint 3 em 10/12/20
 | 2 Interface | Larissa | Consome nossa API (REST; SSE na Sprint 3) |
 | 3 Agentes e IA | Christopher, Isack | `agentes/` — runtime do agente, roda no mesmo processo do back-end |
 | 4 Ferramentas e Integrações | Pedro Henrique | `ferramentas/` (catálogo, classe `Ferramenta`, executor e fachada do mock) e `mock/` (a Stone simulada, banco sintético) |
-| 5 Back-end e Dados | Marcelo, Isabel | `backend/` (login, conversas, agentes, automações, criação de agentes, conectores, auditoria e `/health`; faltam as rotas de monitoramento, KAN-91) |
+| 5 Back-end e Dados | Marcelo, Isabel | `backend/` (login, conversas, agentes, automações, criação de agentes, conectores, auditoria, monitoramento e `/health`) |
 | 6 Segurança e Permissões | Brenno | `seguranca/` (PR #10, mergeado em 12/11) — perfis, acesso ao agente, guardrails e auditoria (KAN-62) |
 | 7 QA | Enrico | Testes, alertas, revisão de PR |
 
@@ -87,6 +87,16 @@ Quem escreve a proposta é o modelo (uma chamada de 60 s, uso em `uso_modelo`); 
 - Abrir o agente para todos exige ter testado a ficha de agora: qualquer mudança nela zera `testado`.
 - O agente nasce por `Plataforma.registrar` (evento `CRIAR`), com o mesmo prompt no chat e nas automações (`orquestrador.prompt_do_agente`). O agente da demo, sem `instrucoes`, segue com o prompt de antes.
 - Mudou tabela: apague o banco e rode o seed (`agentes.instrucoes`, `agente_historico` e `rascunhos` são novos).
+
+## Monitoramento
+Quatro rotas de leitura: `GET /monitoramento/resumo`, `/uso-diario`, `/agentes` (com `?dias=` de 1 a 90, padrão 30) e `/alertas` (formato em `frontend/CONTRATO_API.md`, 6.5).
+Nada é gravado para isso: `backend/app/monitoramento.py` calcula na hora a partir de `uso_modelo`, `mensagens`, `execucoes_ferramenta` e `automacoes`,
+por isso os números crescem sozinhos com o uso (e `eventos_erro` continua para a Sprint 3: os alertas de hoje são derivados). O escopo vem do perfil lido do banco
+(Colaborador: o próprio uso; Supervisor: a área; AdminGlobal: a plataforma; GestorDeAcessos: 403). O uso de um agente privado de outra pessoa entra nos totais,
+mas o agente só aparece com nome para quem pode `VER`. Nenhum texto de conversa, argumento de ferramenta nem dado de lojista entra nessas respostas.
+O custo é **simulado**: `registro.custo_simulado` (R$ 5 por milhão de tokens de entrada e R$ 25 por milhão de saída, como o mercado separa os dois), a partir dos tokens que o servidor do modelo informa. A resposta traz `aviso_custo` e a tela
+mostra o aviso de que é aproximação (os motivos da conta estão em `docs/monitoramento-custo-dos-tokens.md`). O limite de gasto do mês (`LIMITE_GASTO_COLABORADOR` e `LIMITE_GASTO_SUPERVISOR`, que aparece em `uso_mes` de `GET /me`) só avisa em 80% e 100%:
+não bloqueia. Os padrões, R$ 70 e R$ 85, são estimativa do grupo (a conta está em `docs/monitoramento-custo-dos-tokens.md`); o que fazer em 100% fica com a Milene.
 
 ## Modelo de acesso: duas camadas
 Perfil do usuário **vem do token JWT + banco**, nunca do corpo da requisição nem do prompt.
@@ -177,7 +187,7 @@ Decisões tomadas:
 
 Nota: cargo e carteiras do funcionário vêm do diretório do mock (`buscar_funcionario`). Se `usuarios` guardar cópia, as duas fontes podem divergir. Decidir com Isabel (SEM FONTE). Nome e e-mail reais de colega só se forem necessários (LGPD, mínimo de dados).
 
-Sprint 3: `eventos_erro` e limite de gasto. Editar um agente que já existe já funciona (`POST /agentes/{id}/edicao`; cada edição salva é uma nova linha em `agente_historico`).
+Sprint 3: `eventos_erro` (os alertas de hoje são derivados, sem tabela) e o bloqueio do limite de gasto (o aviso já existe). Editar um agente que já existe já funciona (`POST /agentes/{id}/edicao`; cada edição salva é uma nova linha em `agente_historico`).
 
 ## Interface (`frontend/`)
 HTML/CSS/JS sem build, com modo mock que já simula todas as rotas. **O contrato das rotas que a interface chama está em `frontend/CONTRATO_API.md`** (formatos de entrada/saída, erros, Sprint 2 x 3). Mudou um formato no back-end → atualizar o contrato e `frontend/js/api.js` no mesmo PR.
@@ -267,11 +277,12 @@ backend/
     automacoes.py    # regras e execução das automações (sem HTTP)
     agendador.py     # thread que dispara as automações no horário
     agenda.py        # contas de agenda: próxima execução, texto, execuções por mês
+    monitoramento.py # uso do modelo, saúde dos agentes e alertas, calculados na hora (sem HTTP)
     interpretar_automacao.py  # frase em linguagem natural vira sugestão de automação
     confirmacoes_banco.py     # depósito cifrado das prévias de automação
     mensagens.py, agentes_do_pedido.py  # partes de conversas.py usadas também pelas automações
     criacao_de_agentes.py     # regras da criação guiada: proposta, ajuste, teste, publicação (sem HTTP)
-    rotas/           # auth, agentes, conversas, conectores, automacoes, rascunhos, ferramentas, auditoria, saude
+    rotas/           # auth, agentes, conversas, conectores, automacoes, monitoramento, rascunhos, ferramentas, auditoria, saude
   tests/
   requirements.txt
   Dockerfile
@@ -301,7 +312,7 @@ SSE por passo, CRUD de agentes com `agente_historico` e convites, rotas do `Gest
 ## Em aberto
 - Decisões e perguntas do Pedro e do grupo estão em `docs/decisoes.md` (inclui as divergências com a KAN-69).
 - Forma de abrir a interface na banca: `/app/?mock=0` ou `/docs` (Larissa).
-- Limite de gasto por pessoa (Milene).
+- Limite de gasto por pessoa (Milene): confirmar os valores (hoje 70 e 85, estimados pelo grupo) e decidir o que acontece em 100%. O back-end só avisa; não devolve `402`.
 - Lista de ferramentas do agente de atendimento (KAN-55): hoje fixa em 5, sem as 6 novas.
 - Eventos que a QA quer receber (Enrico).
 - Branch `misabelalbponte-crypto-patch-2` (Isabel): alinhar com a estrutura acima.

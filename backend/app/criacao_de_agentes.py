@@ -45,6 +45,9 @@ USOS_MAXIMOS = 1000
 # (cada passo reenvia o prompt e o que já foi lido). O turno lê o índice, a área e a ficha, usa cada ferramenta e
 # responde, e o motor para em MAX_PASSOS.
 TOKENS_POR_PASSO = 3100
+# Parte de cada passo que o modelo escreve (a ação pedida ou a resposta); o resto é prompt reenviado. Estimativa:
+# medir no Qwen real com a média de `uso_modelo.tokens_saida` por chamada. Pesa porque a saída custa 5x a entrada.
+TOKENS_DE_SAIDA_POR_PASSO = 100
 PASSOS_SEM_FERRAMENTA = 4
 MINUTOS_POUPADOS_POR_USO = 15
 TEMPO_DO_MODELO = 60.0
@@ -212,9 +215,20 @@ def _nome_padrao(acesso: Acesso) -> str:
     return NOMES_PADRAO_DA_AREA.get(acesso.pessoa.area.slug, "Assistente")
 
 
+def passos_por_uso(quantas_ferramentas: int) -> int:
+    """Passos de um uso do agente: um por ferramenta, além da leitura e da resposta, até o teto do motor."""
+    return min(MAX_PASSOS, PASSOS_SEM_FERRAMENTA + quantas_ferramentas)
+
+
 def tokens_por_uso(quantas_ferramentas: int) -> int:
-    """Tokens de um uso do agente: um passo por ferramenta, além da leitura e da resposta, até o teto do motor."""
-    return TOKENS_POR_PASSO * min(MAX_PASSOS, PASSOS_SEM_FERRAMENTA + quantas_ferramentas)
+    return TOKENS_POR_PASSO * passos_por_uso(quantas_ferramentas)
+
+
+def custo_por_uso(quantas_ferramentas: int) -> float:
+    """Custo simulado de um uso, com a entrada e a saída de cada passo cobradas pelo seu preço."""
+    passos = passos_por_uso(quantas_ferramentas)
+    tokens_de_saida = passos * TOKENS_DE_SAIDA_POR_PASSO
+    return custo_simulado(passos * TOKENS_POR_PASSO - tokens_de_saida, tokens_de_saida)
 
 
 def ficha_da_proposta(proposta: Proposta, usos: int = USOS_PADRAO) -> dict:
@@ -688,7 +702,7 @@ def ficha_para_interface(ficha: dict, fichas: list[dict], acesso: Acesso) -> dic
         "removidas": removidas,
         "risco": risco,
         "usos_mes_estimados": usos,
-        "custo_estimado_mes": round(custo_simulado(tokens_por_uso(len(ferramentas_de_uso)) * usos, 0), 2),
+        "custo_estimado_mes": round(custo_por_uso(len(ferramentas_de_uso)) * usos, 2),
         "economia_horas_mes": round(usos * MINUTOS_POUPADOS_POR_USO / 60),
         "permissoes": {"ok": all(f["liberada"] for f in ferramentas), "avisos": avisos},
     }

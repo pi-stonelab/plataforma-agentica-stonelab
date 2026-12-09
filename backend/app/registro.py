@@ -7,11 +7,15 @@ from app import models
 from app.db import SessaoLocal
 from app.llm_client import RespostaLLM
 
-PRECO_SIMULADO_POR_MIL_TOKENS = 0.01
+# Preço simulado em reais por milhão de tokens, do jeito que o mercado cobra: a saída custa mais que a entrada.
+# Referência: Claude Haiku 4.5 (US$ 1 de entrada e US$ 5 de saída por milhão), a R$ 5 por dólar fixo.
+PRECO_ENTRADA_POR_MILHAO = 5.0
+PRECO_SAIDA_POR_MILHAO = 25.0
+UM_MILHAO = 1_000_000
 
 
 def custo_simulado(tokens_entrada: int, tokens_saida: int) -> float:
-    return (tokens_entrada + tokens_saida) / 1000 * PRECO_SIMULADO_POR_MIL_TOKENS
+    return (tokens_entrada * PRECO_ENTRADA_POR_MILHAO + tokens_saida * PRECO_SAIDA_POR_MILHAO) / UM_MILHAO
 
 
 def gravar_evento(evento: seg.Evento) -> None:

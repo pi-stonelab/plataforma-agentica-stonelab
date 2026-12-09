@@ -101,7 +101,7 @@ def test_me_do_atendente_n1(cliente):
         "area": "AtendimentoCliente",
         "areas_extras": [],
         "carteira": ["varejo"],
-        "uso_mes": None,
+        "uso_mes": {"gasto": 0.0, "limite": 70.0},
     }
 
 
