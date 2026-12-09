@@ -5,7 +5,7 @@
 
 import { ErroApi } from "../api.js";
 import { esperar } from "../util.js";
-import { USUARIOS, AGENTES, AGENTE_GERAL, DONO_DA_PLATAFORMA, SENHA_DEMO, LIMITE_MES, GASTO_INICIAL, ALERTAS_INICIAIS, PRECO_POR_1K_TOKENS, CLIENTE_COM_FALHA } from "./dados.js";
+import { USUARIOS, AGENTES, AGENTE_GERAL, DONO_DA_PLATAFORMA, SENHA_DEMO, LIMITE_MES, GASTO_INICIAL, ALERTAS_INICIAIS, custoSimulado, CLIENTE_COM_FALHA } from "./dados.js";
 import { pode, acoesPermitidas, relacao, usuarioCamada2, catalogoPara } from "./permissoes.js";
 import { turno, confirmar } from "./motor.js";
 import { novoRascunho, aplicarRespostas, aplicarAjuste, editarFicha, rascunhoDeEdicao, mudancasDaEdicao } from "./onboarding.js";
@@ -244,7 +244,7 @@ function registrarUso(usuario, agenteId, r) {
   db.uso.push({
     dia: hoje(), agente_id: agenteId, usuario: usuario.id, execucoes: 1, erros,
     chamadas: r.uso.chamadas_modelo, tokens_entrada: r.uso.tokens_entrada, tokens_saida: r.uso.tokens_saida,
-    latencia_ms_total: r.uso.latencia_ms, custo: ((r.uso.tokens_entrada + r.uso.tokens_saida) / 1000) * PRECO_POR_1K_TOKENS,
+    latencia_ms_total: r.uso.latencia_ms, custo: custoSimulado(r.uso.tokens_entrada, r.uso.tokens_saida),
   });
   // Falha controlada vira alerta para o dono (slide 32 e 41).
   const falha = r.execucoes.find((e) => e.tipo_erro === "integracao_indisponivel");
@@ -324,6 +324,7 @@ function monitoramento(rota, usuario, dias) {
       tokens_entrada: t.tokens_entrada,
       tokens_saida: t.tokens_saida,
       latencia_media_ms: t.chamadas ? Math.round(t.latencia / t.chamadas) : 0,
+      aviso_custo: "Valores aproximados: o modelo roda em servidor próprio, então o custo é simulado (R$ 5 por milhão de tokens de entrada e R$ 25 por milhão de saída) a partir dos tokens que o servidor informa em cada chamada.",
     };
   }
   if (rota === "uso-diario") {

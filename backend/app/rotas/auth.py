@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app import monitoramento
 from app.auth import (
     MENSAGEM_LOGIN,
     AcessoAtual,
@@ -45,7 +46,7 @@ class Perfil(BaseModel):
     area: str | None
     areas_extras: list[str]
     carteira: list[str]
-    uso_mes: UsoMes | None = None  # Sprint 3 (limite de gasto)
+    uso_mes: UsoMes | None = None  # None para quem não tem limite de gasto (AdminGlobal, Auditor, GestorDeAcessos)
 
 
 @router.post("/auth/login", response_model=RespostaLogin)
@@ -61,7 +62,7 @@ def entrar(pedido: PedidoLogin, sessao: Annotated[Session, Depends(obter_sessao)
 
 
 @router.get("/me", response_model=Perfil)
-def eu(acesso: AcessoAtual) -> Perfil:
+def eu(acesso: AcessoAtual, sessao: Annotated[Session, Depends(obter_sessao)]) -> Perfil:
     """Quem está logado, com perfil e área lidos agora (banco + diretório do mock)."""
     pessoa = acesso.pessoa
     extras = getattr(pessoa, "areas", {pessoa.area}) - {pessoa.area}
@@ -74,4 +75,5 @@ def eu(acesso: AcessoAtual) -> Perfil:
         areas_extras=sorted(nome_da_area(area) for area in extras),
         # Nomes das carteiras do time (ex.: ["varejo"]); vazio para quem vê todos ou nenhum.
         carteira=list(acesso.ferramentas.carteiras) if acesso.ferramentas else [],
+        uso_mes=monitoramento.uso_do_mes(sessao, acesso),
     )

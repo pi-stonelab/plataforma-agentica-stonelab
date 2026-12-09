@@ -9,7 +9,7 @@ from app import models, orquestrador
 from app.config import configuracao
 from app.db import Base, SessaoLocal, engine
 from app.main import app
-from app.registro import gravar_execucao
+from app.registro import custo_simulado, gravar_execucao
 from app.rotas.conversas import obter_llm
 from app.seed import semear, semear_agentes
 
@@ -279,3 +279,10 @@ def test_tempo_do_turno_vem_da_configuracao(cliente, modelo, monkeypatch, segund
     enviar(cliente, cabecalho, conversa_id, "Oi")
 
     assert contextos[0]["segundos_por_turno"] == segundos
+
+
+def test_custo_simulado_cobra_a_saida_por_um_preco_maior_que_o_da_entrada():
+    assert custo_simulado(1_000_000, 0) == pytest.approx(5.0)
+    assert custo_simulado(0, 1_000_000) == pytest.approx(25.0)
+    assert custo_simulado(0, 0) == 0
+    assert custo_simulado(451, 26) == pytest.approx(0.002905)  # 451 × 5 + 26 × 25, por milhão

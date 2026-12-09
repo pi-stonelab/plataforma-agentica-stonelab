@@ -171,7 +171,7 @@ Na coluna "Obrig.", **sim** = o front quebra ou mostra errado sem o campo; **nã
   "area": "AtendimentoCliente",
   "areas_extras": [],
   "carteira": ["CLI-0001", "CLI-0002", "CLI-0003"],
-  "uso_mes": { "gasto": 16.42, "limite": 20.0 }
+  "uso_mes": { "gasto": 57.5, "limite": 70.0 }
 }
 ```
 | Campo | Tipo | Obrig. | Observação |
@@ -181,7 +181,7 @@ Na coluna "Obrig.", **sim** = o front quebra ou mostra errado sem o campo; **nã
 | `area` | `"Financeiro"` \| `"AtendimentoCliente"` \| `null` | sim | No back-end real vem do cargo do mock: `null` para `AdminGlobal` e `Auditor`, que não têm área |
 | `areas_extras` | string[] | não | Áreas extras do Supervisor |
 | `carteira` | string[] | não | No back-end real, os **nomes das carteiras** do time do funcionário (ex.: `["varejo"]`); lista vazia para quem vê todos os lojistas ou nenhum. O front só exibe; quem barra é o executor |
-| `uso_mes` | `{gasto: number, limite: number}` | não | Soma do `uso_modelo` do mês + limite do perfil. **Sem ele somem o medidor do Painel e a faixa de aviso.** A faixa aparece em `gasto/limite >= 0.8` |
+| `uso_mes` | `{gasto: number, limite: number}` | não | Soma do `uso_modelo` da pessoa no mês corrente (Brasília) + limite do perfil. **Vem `null` para quem não tem limite** (`AdminGlobal`, `Auditor`, `GestorDeAcessos`) e some o medidor. A faixa de aviso aparece em `gasto/limite >= 0.8`. O limite vem de `LIMITE_GASTO_COLABORADOR` e `LIMITE_GASTO_SUPERVISOR` (R$ 70 e R$ 85, estimados pelo grupo; 0 desliga) e **só avisa: o back-end não bloqueia em 100%** |
 
 ### 4.2 `Agente` (itens de `GET /agentes`, `GET /agentes/{id}`, resposta de aprovar rascunho)
 ```json
@@ -596,7 +596,7 @@ Um **rascunho** guarda o progresso. É da pessoa que o criou (os outros recebem 
 | `removidas` | Até 3 ferramentas que combinavam com a descrição, mas que o cargo da pessoa não usa. `motivo` está em português simples. Só informa: não entra na ficha |
 | `risco` | `"alto"` se tem ferramenta de escrita (a `solicitar_ferramenta_ausente` não conta); senão `"medio"` se tem sensibilidade `pessoal` ou `sigilosa`; senão `"baixo"` |
 | `usos_mes_estimados` | Começa em 50. A pessoa muda na tela de publicar (de 1 a 1.000) |
-| `custo_estimado_mes` | `usos × tokens por uso ÷ 1.000 × preço simulado por 1k tokens` (hoje R$ 0,01). Tokens por uso = 3.100 × (4 + número de ferramentas, sem a `solicitar_ferramenta_ausente`), no máximo 10 passos; medido com o Qwen3 em 08/12 (`criacao_de_agentes.tokens_por_uso`) |
+| `custo_estimado_mes` | `usos × custo de um uso`. Um uso tem 4 + número de ferramentas (sem a `solicitar_ferramenta_ausente`) passos, no máximo 10, e cada passo gasta 3.100 tokens (medido com o Qwen3 em 08/12), dos quais 100 são de saída (estimativa). Entrada e saída são cobradas pelo seu preço, o de `registro.custo_simulado` (`criacao_de_agentes.custo_por_uso`) |
 | `economia_horas_mes` | `usos × 15 minutos ÷ 60`, arredondado |
 | `permissoes.avisos[].nivel` | `"erro"`: ferramenta não liberada para a pessoa. `"aviso"`: ferramenta `planejada` ou `inativa`. `"info"`: escrita pede confirmação; dados sensíveis são mascarados |
 | `permissoes.ok` | `true` só se **todas** as ferramentas estão `liberada`. Com `false`, o front bloqueia "Criar agente" |
@@ -641,11 +641,13 @@ O **escopo** é decidido pelo back-end a partir do perfil:
 | `Colaborador` | `"pessoal"` | `"Seu uso"` | Só o uso da própria pessoa |
 | `Supervisor` | `"area"` | `"Agentes da sua área"` | Uso dos agentes da(s) área(s) dele, por qualquer pessoa |
 | `AdminGlobal` | `"plataforma"` | `"Toda a plataforma"` | Tudo |
+| `Auditor` | `"pessoal"` | `"Seu uso"` | Não usa agentes: a tela vem zerada |
 | `GestorDeAcessos` | | | `403` em todas as rotas de monitoramento |
 
 As três primeiras rotas aceitam `?dias=7` ou `?dias=30` (padrão 30). O período vai de hoje (inclusive) até `dias - 1` dias atrás.
-Fontes: `uso_modelo` (tokens, latência, custo), `execucoes_ferramenta` e `mensagens` (execuções e erros), `eventos_erro` (alertas).
-**Uma execução = uma mensagem respondida pelo agente.** Ela conta como erro se alguma ferramenta falhou (`tipo_erro` diferente de `null` e de `permissao_negada`).
+Fontes: `uso_modelo` (tokens, latência, custo), `execucoes_ferramenta` e `mensagens` (execuções e erros) e `automacoes` (pausas). Tudo é calculado na hora, sem tabela própria (`eventos_erro` ficou para a Sprint 3), então os números crescem sozinhos com o uso. Os dias são os de Brasília.
+**Uma execução = uma mensagem respondida pelo agente.** Ela conta como erro se alguma ferramenta falhou (`tipo_erro` diferente de `null` e de `permissao_negada`) ou se o modelo não respondeu (`motivo = "modelo_indisponivel"`). Os outros limites do turno (`max_passos`, `repeticao`, `tempo`) são alertas de aviso, não erro.
+**Privacidade:** só contagens, tempos, tokens e nomes de agente. Nunca texto de conversa, argumento de ferramenta nem dado de lojista. O uso de um agente privado de outra pessoa entra nos **totais** do `Supervisor` e do `AdminGlobal`, mas o agente só aparece **com nome** em `/agentes` e `/alertas` se a pessoa pode `VER` esse agente.
 
 #### `GET /monitoramento/resumo`
 ```json
@@ -653,19 +655,22 @@ Fontes: `uso_modelo` (tokens, latência, custo), `execucoes_ferramenta` e `mensa
   "escopo": "pessoal",
   "rotulo_escopo": "Seu uso",
   "dias": 30,
-  "gasto_mes": 16.42,
-  "limite_mes": 20.0,
-  "custo_periodo": 44.11,
+  "gasto_mes": 57.5,
+  "limite_mes": 70.0,
+  "custo_periodo": 154.4,
   "execucoes": 437,
   "erros": 39,
   "taxa_erro": 0.089,
   "chamadas_modelo": 2137,
   "tokens_entrada": 2900000,
   "tokens_saida": 184081,
-  "latencia_media_ms": 1124
+  "latencia_media_ms": 1124,
+  "aviso_custo": "Valores aproximados: o modelo roda em servidor próprio, então o custo é simulado (R$ 5 por milhão de tokens de entrada e R$ 25 por milhão de saída) a partir dos tokens que o servidor informa em cada chamada."
 }
 ```
-- `gasto_mes` e `limite_mes` são **sempre da pessoa** (o limite é por pessoa, no mês corrente). O resto é do escopo e do período.
+- `gasto_mes` e `limite_mes` são **sempre da pessoa** (o limite é por pessoa, no mês corrente). O resto é do escopo e do período. `limite_mes` é `null` para quem não tem limite.
+- **O custo é uma aproximação.** O modelo é local, então não há cobrança: `custo = tokens_entrada × R$ 5 ÷ 1.000.000 + tokens_saida × R$ 25 ÷ 1.000.000`, com a saída 5 vezes mais cara que a entrada, como no mercado (os preços são os de lista do Haiku 4.5, a R$ 5 por dólar; motivos em `docs/monitoramento-custo-dos-tokens.md`). Os tokens vêm do servidor do modelo (`prompt_eval_count` e `eval_count`). `aviso_custo` traz o texto que a tela mostra perto dos valores (a tela tem um texto de reserva se ele faltar).
+- Valores em R$ com até 4 casas: uma conversa custa frações de centavo. A tela mostra 4 casas abaixo de R$ 1.
 - `taxa_erro = erros / execucoes` (0 se não houve execução). `latencia_media_ms` = média por chamada ao modelo.
 
 #### `GET /monitoramento/uso-diario`
@@ -722,13 +727,15 @@ Sem `?dias`. Lista de alertas ativos, os mais graves e recentes primeiro. **Falh
     "etapa": "Limite de gasto",
     "quando": "2026-11-12T10:00:00-03:00",
     "ocorrencias": 1,
-    "o_que_fazer": "Ao chegar em 100%, novas mensagens precisam de aprovação do seu gestor."
+    "o_que_fazer": "Acompanhe o gasto até o fim do mês. Nesta versão o limite é só um aviso: nada é bloqueado."
   }
 ]
 ```
 - `nivel`: `"erro"` \| `"aviso"` \| `"info"`.
-- `agente: null` para alertas da própria conta (como o de gasto acima de 80%, que vira `"erro"` em 100%).
-- Quem vê: `Colaborador` → alertas dos agentes **que criou** + os da própria conta; `Supervisor` → agentes da área; `AdminGlobal` → todos.
+- `agente: null` para alertas da própria conta: gasto do mês (`"aviso"` a partir de 80%, `"erro"` em 100%, `id: "al-limite"`) e automação pausada por falhas seguidas, perda de acesso ou agenda perdida.
+- De onde vêm: falha de ferramenta (`erro` para `integracao_indisponivel` e `erro_interno`, `aviso` para ferramenta inativa, inexistente ou parâmetro inválido, `info` para `nao_encontrado`), turno que terminou em limite (`modelo_indisponivel` é `erro`; `tempo`, `max_passos` e `repeticao` são `aviso`), automação pausada e limite de gasto. `permissao_negada` nunca vira alerta.
+- Janela: as falhas das últimas 24 horas; o limite de gasto e as automações pausadas mostram o estado de agora. No máximo 50 alertas, os mais graves e recentes primeiro.
+- Quem vê: `Colaborador` → alertas dos agentes **que criou** + os da própria conta; `Supervisor` → os agentes da área que ele pode ver e os que criou; `AdminGlobal` → os agentes que pode ver (nunca um privado de outra pessoa).
 - O Painel também chama esta rota (para o contador de alertas), mas funciona sem ela.
 
 ### 6.6 Conectores (as contas de cada pessoa)
@@ -1041,10 +1048,10 @@ Senha de todas: `stone123` (dado sintético, só para a demo).
 | id | Nome | E-mail | Perfil | Área | Carteira | Limite/mês |
 | --- | --- | --- | --- | --- | --- | --- |
 | `u-ana` | Ana Ribeiro | ana@stonelab.test | AdminGlobal | Financeiro | | R$ 50 |
-| `u-bruno` | Bruno Martins | bruno@stonelab.test | Supervisor | AtendimentoCliente | | R$ 40 |
-| `u-fernanda` | Fernanda Costa | fernanda@stonelab.test | Supervisor | Financeiro | | R$ 40 |
-| `u-carla` | Carla Souza | carla@stonelab.test | Colaborador | AtendimentoCliente | CLI-0001, CLI-0002, CLI-0003 | R$ 20 |
-| `u-diego` | Diego Alves | diego@stonelab.test | Colaborador | Financeiro | CLI-0004, CLI-0005, CLI-0007 | R$ 20 |
+| `u-bruno` | Bruno Martins | bruno@stonelab.test | Supervisor | AtendimentoCliente | | R$ 85 |
+| `u-fernanda` | Fernanda Costa | fernanda@stonelab.test | Supervisor | Financeiro | | R$ 85 |
+| `u-carla` | Carla Souza | carla@stonelab.test | Colaborador | AtendimentoCliente | CLI-0001, CLI-0002, CLI-0003 | R$ 70 |
+| `u-diego` | Diego Alves | diego@stonelab.test | Colaborador | Financeiro | CLI-0004, CLI-0005, CLI-0007 | R$ 70 |
 | `u-gabriela` | Gabriela Lima | gabriela@stonelab.test | GestorDeAcessos | AtendimentoCliente | | |
 
 | id | Nome | Área | Dono | Convidados | Ferramentas | Ativo |
@@ -1081,8 +1088,8 @@ Observações:
 | 1 | Trajetória como objeto (4.7) em vez de string | Frente 3 | Nenhum: o front aceita os dois. Com objeto, aparecem `pensamento` e o status exato |
 | 2 | `PERGUNTAR` sem `input()` e histórico por parâmetro | Frente 3 | **Sem isso, `tipo: "pergunta"` não funciona** |
 | 3 | Correspondência perfil → nível de ferramenta | Brenno e Pedro | `liberada` e `motivo` de `/ferramentas` e da ficha |
-| 4 | Valor do limite de gasto por perfil e o que acontece em 100% | Milene | O front já trata `402 limite_atingido` e o aviso em 80% |
-| 5 | `uso_mes` em `/me` já na Sprint 2 | Back-end | Barato de calcular; liga o aviso de 80% em todas as telas |
+| 4 | Valor do limite de gasto por perfil e o que acontece em 100% | Milene | O front já trata `402 limite_atingido` e o aviso em 80%. Hoje o back-end só **avisa** (80% e 100%) e nunca devolve `402`; os valores são provisórios (`LIMITE_GASTO_COLABORADOR=20`, `LIMITE_GASTO_SUPERVISOR=40`) |
+| 5 | `uso_mes` em `/me` já na Sprint 2 | Back-end | **Feito.** Liga o aviso de 80% em todas as telas |
 | 6 | Tela do `GestorDeAcessos` (atribuir e remover perfis) | PO e Interface | Ainda não desenhada: hoje o Painel só mostra um aviso para esse perfil |
-| 7 | Eventos que viram alerta (`eventos_erro`) | Enrico | Formato de 6.5 |
+| 7 | Eventos que viram alerta (`eventos_erro`) | Enrico | Os alertas já saem do que a plataforma grava (lista em 6.5). Enrico confirma se falta algum evento |
 | 8 | Mensagem enviada numa conversa automática com prévia pendente | Back-end | O front bloqueia a caixa de texto; sugerimos recusar com `409` e mensagem fixa, para o bloqueio valer também fora da interface |

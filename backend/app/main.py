@@ -31,6 +31,7 @@ from app.rotas import (
     conectores,
     conversas,
     ferramentas,
+    monitoramento,
     rascunhos,
     saude,
 )
@@ -96,6 +97,7 @@ app.include_router(rascunhos.router)
 app.include_router(conectores.router)
 app.include_router(ferramentas.router)
 app.include_router(auditoria.router)
+app.include_router(monitoramento.router)
 
 
 @app.get("/", include_in_schema=False)

@@ -16,12 +16,14 @@ export const USUARIOS = [
   { id: "u-gabriela", nome: "Gabriela Lima", email: "gabriela@stonelab.test", perfil: "GestorDeAcessos", area: "AtendimentoCliente", areas_extras: [], carteira: [] },
 ];
 
-// Limite mensal simulado por pessoa (regra da PO, a confirmar): aviso em 80%.
-export const LIMITE_MES = { AdminGlobal: 50, Supervisor: 40, Colaborador: 20, GestorDeAcessos: 0 };
-// Preço simulado: o modelo é local (custo real zero).
-export const PRECO_POR_1K_TOKENS = 0.01;
+// Limite mensal simulado por pessoa (os padrões do back-end, estimados em docs/monitoramento-custo-dos-tokens.md): aviso em 80%.
+export const LIMITE_MES = { AdminGlobal: 50, Supervisor: 85, Colaborador: 70, GestorDeAcessos: 0 };
+// Preço simulado em R$ por milhão de tokens (o mesmo de backend/app/registro.py): o modelo é local, custo real zero.
+export const PRECO_ENTRADA_POR_MILHAO = 5;
+export const PRECO_SAIDA_POR_MILHAO = 25;
+export const custoSimulado = (entrada, saida) => (entrada * PRECO_ENTRADA_POR_MILHAO + saida * PRECO_SAIDA_POR_MILHAO) / 1_000_000;
 // Gasto já acumulado no mês antes da demo (para mostrar o aviso de 80% com a Carla).
-export const GASTO_INICIAL = { "u-ana": 12.4, "u-bruno": 9.85, "u-fernanda": 15.1, "u-carla": 16.42, "u-diego": 6.3, "u-gabriela": 0 };
+export const GASTO_INICIAL = { "u-ana": 12.4, "u-bruno": 20.9, "u-fernanda": 32.1, "u-carla": 57.5, "u-diego": 22.1, "u-gabriela": 0 };
 
 // ---------- Agentes ----------
 const ATIVAS = [
