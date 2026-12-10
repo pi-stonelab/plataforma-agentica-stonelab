@@ -138,10 +138,21 @@ A tela de login pede só o e-mail e manda um link de acesso (magic link). Regras
 | --- | --- |
 | `LINK_DE_ACESSO_URL` | Endereço da interface que vai no e-mail, sem `#`. Padrão: `http://127.0.0.1:8000/app/?mock=0`. Nunca sai do cabeçalho Host do pedido. |
 | `LINK_DE_ACESSO_MINUTOS` | Validade do link (1 a 60). Padrão: 15. |
-| `LINK_DE_ACESSO_NO_TERMINAL` | `1` mostra o link no terminal do uvicorn e não envia e-mail. **Só na sua máquina**: o link entra na conta. |
+| `GESTOR_INICIAL_EMAIL` | E-mail do primeiro Gestor de acessos (G0001). Vazio: o endereço da demo. Banco já semeado: rode o seed de novo. |
+| `LINK_DE_ACESSO_NO_TERMINAL` | `1` mostra no terminal do uvicorn o link dos endereços de exemplo (`.example`, `.test`), como as contas da demo. Endereço real continua recebendo por e-mail. **Só na sua máquina ou na da demonstração**: quem lê o terminal entra nessas contas. |
 
-O e-mail sai pelo SMTP da plataforma (`EMAIL_SMTP_*`). As contas da demo são `@stonesim.example` e não recebem e-mail de verdade:
+O e-mail sai pelo SMTP da plataforma (`EMAIL_SMTP_*` e `EMAIL_REMETENTE`, lidos do `.env` também rodando o `uvicorn` direto). As contas da demo são `@stonesim.example` e não recebem e-mail de verdade:
 para testar, use `LINK_DE_ACESSO_NO_TERMINAL=1`, peça o link na tela e abra o endereço que aparecer no terminal.
+
+Demonstração com e-mail de verdade (o gestor cria a conta de alguém e a pessoa recebe o link):
+1. No `.env`: `EMAIL_SMTP_*` e `EMAIL_REMETENTE` preenchidos (veja o `.env.example`), `GESTOR_INICIAL_EMAIL` com o e-mail
+   real do gestor e, se quiser usar também as contas da demo, `LINK_DE_ACESSO_NO_TERMINAL=1`.
+2. `python -m app.seed` (num banco já semeado, ele só troca o e-mail do gestor) e suba o back-end.
+3. O gestor pede o link com o e-mail dele, entra, cria em Acessos a conta de cada pessoa com o e-mail real dela, e cada
+   pessoa entra pelo link que chega na caixa dela.
+
+O link aponta para `LINK_DE_ACESSO_URL` (padrão `http://127.0.0.1:8000/app/?mock=0`): ele só abre no computador que roda o
+back-end. Para abrir em outro aparelho, use um endereço que ele alcance.
 
 ## Testes
 

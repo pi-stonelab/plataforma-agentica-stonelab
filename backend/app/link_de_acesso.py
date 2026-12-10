@@ -13,14 +13,18 @@ Regras de segurança:
 - O token vai depois do "#" no link: o navegador não manda essa parte ao servidor, então ela não aparece em log de
   servidor nem no cabeçalho Referer. A interface troca o token e o apaga da barra de endereço.
 - Logs e auditoria levam só o id da conta: nada de e-mail nem de token.
+- `LINK_DE_ACESSO_NO_TERMINAL=1` (só na máquina de quem desenvolve ou da demonstração) mostra no terminal o link de
+  endereço reservado para exemplo (`.example`, `.test`), que não recebe e-mail. Endereço real continua recebendo por e-mail.
 """
 
 import hashlib
 import logging
+import os
 import re
 import secrets
 from datetime import UTC, datetime, timedelta
 
+from dotenv import dotenv_values
 from ferramentas import email_smtp
 from ferramentas.base import EfeitoIncerto, ErroFerramenta
 from sqlalchemy import delete, func, select
@@ -133,13 +137,14 @@ def _entregar(nome: str, email: str, token: str) -> None:
         logger.error("link de acesso não enviado: %s", erro)
         return
 
-    if configuracao.link_de_acesso_no_terminal:
-        # Só em desenvolvimento (ver config.py). print, e não logger: aparece no terminal do uvicorn sem configurar log.
+    if configuracao.link_de_acesso_no_terminal and email_smtp.endereco_de_exemplo(email):
+        # Só em desenvolvimento e na demonstração (ver config.py), e só para endereço de exemplo, que não recebe e-mail.
+        # print, e não logger: aparece no terminal do uvicorn sem configurar log.
         print(f"\n[link de acesso] {email}\n{link}\n", flush=True)
         return
 
     try:
-        config = email_smtp.configuracao()
+        config = email_smtp.configuracao(ambiente_de_email())
     except email_smtp.ConfiguracaoInvalida as erro:
         logger.error("link de acesso não enviado: %s", erro)
         return
@@ -156,6 +161,24 @@ def _entregar(nome: str, email: str, token: str) -> None:
         email_smtp.enviar(email, ASSUNTO, corpo, config)
     except (email_smtp.EnvioIndisponivel, EfeitoIncerto, ErroFerramenta) as erro:
         logger.warning("link de acesso não enviado: tipo=%s", type(erro).__name__)
+
+
+CHAVES_DE_EMAIL = (
+    "EMAIL_SMTP_HOST", "EMAIL_SMTP_PORTA", "EMAIL_SMTP_SEGURANCA", "EMAIL_SMTP_USUARIO", "EMAIL_SMTP_SENHA",
+    "EMAIL_REMETENTE",
+)
+
+
+def ambiente_de_email() -> dict[str, str]:
+    """A configuração do SMTP: do .env (raiz ou backend/) e, por cima, do ambiente do processo.
+
+    No Docker o `env_file` já põe o .env no ambiente; rodando o uvicorn direto, não. Ler o .env aqui faz o link sair
+    por e-mail nos dois jeitos. Uma variável do ambiente, mesmo vazia, vence o .env (os testes contam com isso)."""
+    ambiente: dict[str, str] = {}
+    for caminho in (".env", "../.env"):  # os mesmos do config.py, na mesma ordem (o último vence, como lá)
+        ambiente.update({k: v or "" for k, v in dotenv_values(caminho).items() if k in CHAVES_DE_EMAIL})
+    ambiente.update({k: os.environ[k] for k in CHAVES_DE_EMAIL if k in os.environ})
+    return ambiente
 
 
 # ------------------------------------------------------------------------------------------ entrar com o link

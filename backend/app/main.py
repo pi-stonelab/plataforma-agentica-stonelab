@@ -24,6 +24,7 @@ from app.db import SessaoLocal, criar_tabelas
 from app.llm_client import criar_cliente
 from app.registro import gravar_execucao
 from app.rotas import (
+    acessos,
     agentes,
     auditoria,
     auth,
@@ -100,6 +101,7 @@ app.include_router(conectores.router)
 app.include_router(ferramentas.router)
 app.include_router(auditoria.router)
 app.include_router(monitoramento.router)
+app.include_router(acessos.router)
 
 
 @app.get("/", include_in_schema=False)

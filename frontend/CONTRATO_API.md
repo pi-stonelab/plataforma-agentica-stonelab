@@ -64,6 +64,10 @@ Não é preciso abrir nenhum arquivo `.js` do front: cada rota, campo, código d
 | 38 | `GET /automacoes/pendencias` | 4 | `Colaborador` e `Supervisor` | Painel, barra lateral, Automações |
 | 39 | `POST /automacoes/interpretar` | 4 | `Colaborador` e `Supervisor` | Automações (nova, "Descrever em uma frase") |
 | 40 | `GET /automacoes/sugestoes` | 4 | `Colaborador` e `Supervisor` | Automações (lista e estado vazio) |
+| 41 | `GET /acessos` | 4 | só `GestorDeAcessos` | Acessos |
+| 41a | `POST /acessos` | 4 | só `GestorDeAcessos` | Acessos (Nova conta) |
+| 42 | `PUT /acessos/{id}` | 4 | só `GestorDeAcessos`, nunca o próprio | Acessos (trocar perfil, devolver acesso) |
+| 43 | `DELETE /acessos/{id}` | 4 | só `GestorDeAcessos`, nunca o próprio | Acessos (remover acesso) |
 
 **Com as rotas 1 a 9, Login, Painel e Chat funcionam com o back-end real (demo da Sprint 2).**
 A tela de Monitoramento mostra uma mensagem de erro enquanto as rotas dela não existirem (a Criação guiada já tem as suas).
@@ -1037,6 +1041,51 @@ Saída `200`:
 - `confianca`: `"alta"` ou `"baixa"` (duas deduções ou mais). Com `"baixa"`, o quadro "Entendi assim" ganha o destaque de dúvida.
 - A pessoa sempre confere e ajusta antes de salvar: a sugestão nunca cria a automação sozinha.
 
+### 6.8 Gestão de acessos (tela Acessos, só o `GestorDeAcessos`)
+O gestor atribui e remove o perfil de cada pessoa e cria contas novas. A regra é a do `seguranca/` (`Plataforma.atribuir_role` e
+`remover_role`): só o gestor, nunca o próprio perfil, e cada tentativa vai para a auditoria (`ATRIBUIR_ROLE:<perfil>` ou
+`REMOVER_ROLE`, com o id da pessoa) **antes** da mudança. O perfil é lido do banco a cada pedido, então a mudança vale no
+pedido seguinte da pessoa, sem sair e entrar. O acesso a dados (carteira, N1/N2) continua vindo do cargo.
+Outros perfis recebem `403` com `{"detail": "Acesso negado."}` nas três rotas.
+
+#### Objeto `PessoaComAcesso`
+```json
+{ "id": "F0001", "nome": "Ana Lima", "email": "ana.lima@stonesim.example", "perfil": "Colaborador",
+  "area": "AtendimentoCliente", "situacao": "ativo",
+  "perfis_possiveis": ["Colaborador", "Supervisor", "Auditor", "AdminGlobal", "GestorDeAcessos"], "voce": false }
+```
+- `perfil`: `null` quando a pessoa está **sem acesso** (não entra até receber um perfil).
+- `area`: do cargo no diretório (ou da conta, para quem não tem cargo). `null` para Admin e Auditor.
+- `situacao`: `ativo` ou `inativo` (desligado ou afastado no diretório: não entra, seja qual for o perfil).
+- `perfis_possiveis`: os perfis que servem para a pessoa, na ordem da tela. `Colaborador` e `Supervisor` precisam de cargo
+  no diretório e de área; quem não tem (auditor, admin, a conta `G0001`) só recebe `Auditor`, `AdminGlobal` e `GestorDeAcessos`.
+- `voce`: `true` só na linha do próprio gestor. A tela não oferece mudar o próprio perfil.
+
+#### `GET /acessos`
+Saída `200`: `{ "pessoas": [PessoaComAcesso, ...], "perfis_para_conta_nova": ["Auditor", "AdminGlobal", "GestorDeAcessos"] }`,
+em ordem de nome. `503` se o diretório estiver fora do ar.
+
+#### `POST /acessos` (conta nova)
+Entrada: `{ "nome": "Paula Nova", "email": "paula.nova@stonesim.example", "perfil": "Auditor" }`. Saída `201`: o `PessoaComAcesso`
+da conta criada (id `C` + 10 letras e números).
+- A conta nasce **sem cargo** no diretório: só recebe os perfis de `perfis_para_conta_nova` (os que não usam ferramentas).
+- Ninguém define senha: a senha é aleatória e desconhecida. A pessoa entra pelo link de acesso (5.2a).
+- A criação vai para a auditoria (`CRIAR_CONTA:<perfil>`, com o id novo) antes de a conta existir. As contas da demo (seed) não mudam.
+- `409` `{"detail": "Já existe uma conta com este e-mail."}` (sem diferenciar maiúsculas); `422` nome, e-mail ou perfil que não serve
+  (o `detail` diz qual).
+
+#### `PUT /acessos/{id}`
+Entrada: `{ "perfil": "Supervisor" }`. Também devolve o acesso a quem estava sem. Saída `200`: o `PessoaComAcesso` atualizado.
+- Mesmo perfil que já tem: `200` sem mudança e sem evento na auditoria.
+- Sair de `Supervisor` apaga as áreas extras da pessoa.
+- `403` `{"detail": "Você não pode alterar o próprio perfil."}`; `404` pessoa que não existe; `422` perfil desconhecido ou que
+  não serve para a pessoa (o `detail` diz o motivo).
+
+#### `DELETE /acessos/{id}`
+Remove o acesso: o perfil fica vazio e a pessoa recebe `401` no pedido seguinte (login também). Agentes e conversas ficam
+guardados. Saída `200`: o `PessoaComAcesso` com `perfil: null`.
+- `403` próprio perfil (mesma mensagem do `PUT`); `404` pessoa que não existe; `409` `{"detail": "Esta pessoa já está sem acesso."}`.
+
 ---
 
 ## 7. Dados de seed para a demo
@@ -1099,6 +1148,8 @@ Observações:
 - Clientes e transações são os de `ferramentas/dados_sinteticos.py`.
 - No mock, `enviar_email` funciona (para demonstrar a confirmação). No back-end real ela continua `planejada` até a Sprint 3.
 - No mock, **Conectores** parte com a Carla (`u-carla`) já ligada ao Google Agenda (só leitura), ao Google Drive e a um SMTP próprio (`smtp.stonelab.test`); o Jira aparece como "não configurado". "Conectar" liga a conta na hora e volta para `#/conectores?conectado=<conta>`; o SMTP aceita os provedores conhecidos (Gmail, Yahoo e iCloud) sem falar com ninguém e, com servidor informado, só `.test` ou `.example`; o Telegram vincula na segunda conferência. Pedir "envie o resumo por e-mail para contador@escritorio.example" mostra a confirmação de destinatário externo.
+- No mock, a Gabriela (`GestorDeAcessos`) troca e remove o perfil das outras contas e cria contas novas na tela **Acessos**. As trocas e
+  as contas novas ficam no navegador e somem em "Reiniciar demo". Conta nova entra digitando o e-mail na tela de login. Quem fica sem acesso não entra mais na demo.
 - No mock, o `CLI-0007` simula o core de pagamentos fora do ar (`integracao_indisponivel`), para mostrar um alerta.
 - No mock, **Automações** parte assim: a Carla tem "Multas de segunda" (com uma pergunta esperando resposta), "Chamados abertos da manhã" e "Liquidações que falharam" (pausada depois de 3 falhas, com a faixa vermelha); o Diego tem "Resumo da semana por e-mail" (uma prévia de e-mail esperando confirmação, sem prazo, que bloqueia a caixa de texto da conversa), "Cobrança de segunda" e "Contestações perto do prazo" (pausada por ele); a Fernanda tem "Relatório de sexta"; o Bruno não tem nenhuma (mostra o estado vazio com as duas saídas e as sugestões); Ana e Gabriela não veem a tela. "Rodar agora" cria uma execução "rodando" que termina cerca de 5 segundos depois, com uma conversa gerada pelo motor do mock (pedir multa sem valor vira pergunta; agente com `enviar_email` vira prévia). Não há agendador: a próxima execução só é calculada. A leitura da frase usa regras simples (dias, horas e o agente com mais palavras em comum) e escreve as deduções.
 - No mock, as **sugestões** vêm da área da pessoa (Financeiro: faturas vencidas, contestações perto do prazo, liquidações que falharam e, só para o Supervisor, resumo da semana; Atendimento: chamados parados, resumo dos chamados da semana, lojistas sem contato recente) e somem quando a pessoa já tem uma automação com o mesmo nome.
@@ -1115,6 +1166,6 @@ Observações:
 | 3 | Correspondência perfil → nível de ferramenta | Brenno e Pedro | `liberada` e `motivo` de `/ferramentas` e da ficha |
 | 4 | Valor do limite de gasto por perfil e o que acontece em 100% | Milene | O front já trata `402 limite_atingido` e o aviso em 80%. Hoje o back-end só **avisa** (80% e 100%) e nunca devolve `402`; os valores são provisórios (`LIMITE_GASTO_COLABORADOR=20`, `LIMITE_GASTO_SUPERVISOR=40`) |
 | 5 | `uso_mes` em `/me` já na Sprint 2 | Back-end | **Feito.** Liga o aviso de 80% em todas as telas |
-| 6 | Tela do `GestorDeAcessos` (atribuir e remover perfis) | PO e Interface | Ainda não desenhada: hoje o Painel só mostra um aviso para esse perfil |
+| 6 | Tela do `GestorDeAcessos` (atribuir e remover perfis) | PO e Interface | **Feito** (6.8): tela Acessos, no menu só do gestor; o Painel do gestor leva até ela |
 | 7 | Eventos que viram alerta (`eventos_erro`) | Enrico | Os alertas já saem do que a plataforma grava (lista em 6.5). Enrico confirma se falta algum evento |
 | 8 | Mensagem enviada numa conversa automática com prévia pendente | Back-end | O front bloqueia a caixa de texto; sugerimos recusar com `409` e mensagem fixa, para o bloqueio valer também fora da interface |

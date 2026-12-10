@@ -15,6 +15,8 @@ Roda de novo sem duplicar: conta que já existe não é alterada.
 import argparse
 
 from ferramentas import dados_sinteticos
+from ferramentas.email_smtp import endereco_valido
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import models
@@ -52,8 +54,31 @@ def contas_da_demo() -> list[dict]:
                 "area": None,  # vem do cargo, a cada pedido
             }
         )
-    contas.append({**GESTOR_DE_ACESSOS, "id_funcionario": None})
+    contas.append({**GESTOR_DE_ACESSOS, "email": email_do_gestor_inicial(), "id_funcionario": None})
     return contas
+
+
+def email_do_gestor_inicial() -> str:
+    """O e-mail do G0001: GESTOR_INICIAL_EMAIL do .env, ou o endereço da demo. Inválido: ValueError."""
+    from app.config import configuracao
+
+    email = normalizar_email(configuracao.gestor_inicial_email or GESTOR_DE_ACESSOS["email"])
+    if not endereco_valido(email):
+        raise ValueError("GESTOR_INICIAL_EMAIL inválido no .env.")
+    return email
+
+
+def atualizar_email_do_gestor(sessao: Session) -> str | None:
+    """Banco já semeado: o G0001 passa a usar o e-mail do .env. Devolve o aviso para o terminal, ou None."""
+    gestor = sessao.get(models.Usuario, GESTOR_DE_ACESSOS["id"])
+    email = email_do_gestor_inicial()
+    if gestor is None or gestor.email == email:
+        return None
+    if sessao.scalar(select(models.Usuario.id).where(models.Usuario.email == email)) is not None:
+        return f"GESTOR_INICIAL_EMAIL não aplicado: já existe outra conta com {email}."
+    gestor.email = email
+    sessao.commit()
+    return f"E-mail do Gestor de acessos (G0001) atualizado para {email}."
 
 
 def semear(sessao: Session, senha: str) -> list[str]:
@@ -201,9 +226,12 @@ def main(argv: list[str] | None = None) -> None:
     criar_tabelas()
     with SessaoLocal() as sessao:
         criadas = semear(sessao, argumentos.senha)
+        aviso_do_gestor = atualizar_email_do_gestor(sessao)
         agentes = semear_agentes(sessao)
         total = sessao.query(models.Usuario).count()
     print(f"Contas criadas: {len(criadas)} (total no banco: {total}). Agentes criados: {len(agentes)}.")
+    if aviso_do_gestor:
+        print(aviso_do_gestor)
 
 
 if __name__ == "__main__":

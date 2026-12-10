@@ -236,4 +236,10 @@ export const api = {
   usoDiario: (dias = 30) => get(`/monitoramento/uso-diario${qs({ dias })}`),
   usoPorAgente: (dias = 30) => get(`/monitoramento/agentes${qs({ dias })}`),
   alertas: () => get("/monitoramento/alertas"),
+
+  // Gestão de acessos (só o Gestor de acessos)
+  acessos: () => get("/acessos"),
+  criarConta: (dados) => post("/acessos", dados),
+  atribuirPerfil: (id, perfil) => put(`/acessos/${encodeURIComponent(id)}`, { perfil }),
+  removerAcesso: (id) => apagar(`/acessos/${encodeURIComponent(id)}`),
 };
