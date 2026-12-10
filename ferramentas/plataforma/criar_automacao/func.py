@@ -6,6 +6,7 @@ from ferramentas.base import ErroDefinitivo, ErroFerramenta
 from ferramentas.confirmacoes import FerramentaComConfirmacao
 
 AVISO_DE_DEDUCAO = "Confira a agenda: eu deduzi parte dela."
+TAMANHO_DA_LISTA_DE_DESTINOS = envio_automatico.LIMITE_DE_DESTINOS * (envio_automatico.TAMANHO_DO_ENDERECO + 16)
 
 
 class CriarAutomacao(FerramentaComConfirmacao):
@@ -40,6 +41,7 @@ class CriarAutomacao(FerramentaComConfirmacao):
         "envio": {"tipo": "texto", "obrigatorio": False, "tamanho_maximo": 40},
         "enviar_por": {"tipo": "texto", "obrigatorio": False, "tamanho_maximo": 20},
         "enviar_para": {"tipo": "texto", "obrigatorio": False, "tamanho_maximo": envio_automatico.TAMANHO_DO_ENDERECO},
+        "destinos": {"tipo": "texto", "obrigatorio": False, "tamanho_maximo": TAMANHO_DA_LISTA_DE_DESTINOS},
     }
 
     def rodar_com_contexto(self, argumentos, usuario, contexto):
@@ -51,9 +53,12 @@ class CriarAutomacao(FerramentaComConfirmacao):
         pedido, quando, nome = argumentos["pedido"], argumentos["quando"], argumentos.get("nome") or None
         if any(mascara.contem_dado_pessoal(texto) for texto in (pedido, quando, nome or "")):
             raise ErroFerramenta("parametro_invalido", encaixe.MENSAGEM_DADO_PESSOAL)
-        try:  # o endereço de e-mail vai em `enviar_para`: só `pedido`, `quando` e `nome` passam pela conferência de dado pessoal
+        try:  # o endereço de e-mail vai em `enviar_para` ou `destinos`: só `pedido`, `quando` e `nome` passam pela conferência de dado pessoal
             envio = envio_automatico.envio_do_pedido(
-                argumentos.get("envio"), argumentos.get("enviar_por"), argumentos.get("enviar_para")
+                argumentos.get("envio"),
+                argumentos.get("enviar_por"),
+                argumentos.get("enviar_para"),
+                argumentos.get("destinos"),
             )
         except envio_automatico.DestinoInvalido as erro:
             raise ErroFerramenta("parametro_invalido", erro.mensagem) from None

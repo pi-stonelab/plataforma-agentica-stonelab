@@ -49,7 +49,7 @@ A prévia é descartada quando a automação é apagada ou quando o dono perde o
 
 ## Envio do resultado
 
-`automacoes.envio` guarda para onde o resultado vai: uma ferramenta (`enviar_email`, `enviar_mensagem_slack` ou `enviar_aviso_telegram`), o destino fixado pelo dono e o modo. O endereço de e-mail fica só no banco, e a API devolve `p***@dominio`. O modelo recebe, no prompt de sistema, a instrução de usar a ferramenta com o marcador `DESTINATARIO_DA_AUTOMACAO` no lugar do endereço; `montar` troca pelo endereço fixado e esconde o campo da prévia que o modelo veria. Qualquer outro destino que o modelo tente usar é recusado.
+`automacoes.envio` guarda para onde o resultado vai: a lista de destinos fixados pelo dono (até 10; cada um com a ferramenta `enviar_email`, `enviar_mensagem_slack` ou `enviar_aviso_telegram`, sem repetir destino, e pode haver mais de um da mesma ferramenta) e o modo. O endereço de e-mail fica só no banco, e a API devolve `p***@dominio`. O modelo recebe, no prompt de sistema, a instrução de usar a ferramenta com o marcador `DESTINATARIO_DA_AUTOMACAO` no lugar do endereço (com mais de um e-mail fixado, um marcador numerado para cada: `destinatario-da-automacao-1@automacao.example`, `-2@`...); `montar` troca pelo endereço fixado e esconde o campo da prévia que o modelo veria. Qualquer outro destino que o modelo tente usar é recusado. Sai sozinha no máximo uma mensagem por destino fixado em cada execução; o resto fica na fila, e a auditoria grava um evento antes de cada envio.
 
 Dois modos. Na fila (padrão), a prévia fica na caixa "Aguardando você", com o cartão inteiro ali e o contador laranja na barra lateral; o dono confere e clica em Enviar. Sozinho, depois do turno `enviar_sozinhas` confirma em nome do dono a prévia que a própria execução gerou, se passar em todas as travas:
 
@@ -64,7 +64,7 @@ O texto que o agente escreve na conversa ganha, no fim, uma nota da plataforma d
 
 ## Execução única (`uma_vez`)
 
-Uma automação que roda uma vez, no dia (`data_unica`, em Brasília) e na hora marcados, e se encerra. A criação e a ativação exigem o horário pelo menos 5 minutos à frente (`agenda.ANTECEDENCIA_MINIMA`); pausada, a automação pode guardar um horário vencido.
+Uma automação que roda uma vez, no dia (`data_unica`, em Brasília) e na hora marcados, e se encerra. A criação e a ativação exigem o horário pelo menos 1 minuto à frente (`agenda.ANTECEDENCIA_MINIMA`); pausada, a automação pode guardar um horário vencido.
 
 - O agendador reserva a execução única e já a encerra na mesma atualização condicional: `ativa = false`, `motivo_pausa = "concluida"`. Assim uma segunda instância ou um segundo ciclo nunca a roda duas vezes, e ela não conta como falha nem pausa.
 - Se a API estava fora do ar no horário, ela ainda roda até 24 horas depois (`ATRASO_QUE_AINDA_RODA`). Passando disso, a reserva a encerra como `"perdida"`, grava `AUTOMACAO_PAUSADA_PERDIDA` e não abre execução. Não há aviso novo: a pessoa vê o selo "Concluída" ou "Não rodou" e o histórico.

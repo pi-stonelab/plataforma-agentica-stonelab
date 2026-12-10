@@ -227,7 +227,7 @@ class Automacao(Base):
     data_unica: Mapped[date | None] = mapped_column(Date)  # o dia (Brasília) da agenda uma_vez; vazio nas outras
     criada_por: Mapped[str] = mapped_column(String(8), default="tela")  # tela ou chat (a ferramenta criar_automacao)
     # Para onde a automação envia e se o envio sai sozinho: {sozinho, liberar_texto_de_terceiros, destinos: [{ferramenta,
-    # destino}]}, um destino por forma de envio (e-mail digitado, canal do Slack, chat do Telegram). Vazio: tudo vira prévia.
+    # destino}]}, até 10 destinos, também mais de um por forma de envio (e-mail digitado, canal do Slack, chat do Telegram). Vazio: tudo vira prévia.
     envio: Mapped[dict | None] = mapped_column(Json, default=None)
     ativa: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
     # manual, falhas_seguidas, sem_acesso; na agenda uma_vez também concluida (já rodou) ou perdida (a API estava fora)

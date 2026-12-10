@@ -75,11 +75,11 @@ def test_sem_o_dia_de_hoje_o_texto_traz_a_data_inteira():
     assert agenda.texto_da_agenda("uma_vez", [], "14:30", date(2026, 12, 9)) == "Uma vez, em 09/12/2026 às 14:30"
 
 
-def test_a_antecedencia_minima_e_de_cinco_minutos():
+def test_a_antecedencia_minima_e_de_um_minuto():
     agora = TERCA_AO_MEIO_DIA
-    agenda.exigir_adiante(agora + timedelta(minutes=5), agora)
-    for instante in (agora + timedelta(minutes=4), agora, agora - timedelta(hours=1)):
-        with pytest.raises(ValueError, match="5 minutos"):
+    agenda.exigir_adiante(agora + timedelta(minutes=1), agora)
+    for instante in (agora + timedelta(seconds=59), agora, agora - timedelta(hours=1)):
+        with pytest.raises(ValueError, match="1 minuto"):
             agenda.exigir_adiante(instante, agora)
 
 
@@ -435,11 +435,19 @@ def test_daqui_a_poucas_horas_vira_hora_cheia_de_hoje_ou_de_amanha(ambiente):
     assert "Deduzi" not in valores_do_cartao(corpo)
 
 
-def test_horario_unico_perto_demais_nao_gera_cartao_nem_automacao(ambiente):
-    _, corpo, _ = pedir(ambiente, roteiro=roteiro_criar_automacao(quando="daqui a 2 minutos"))
+def test_horario_unico_que_ja_passou_nao_gera_cartao_nem_automacao(ambiente):
+    _, corpo, _ = pedir(ambiente, roteiro=roteiro_criar_automacao(quando="hoje às 00:00"))
 
     assert corpo["tipo"] != "confirmacao"
     assert automacoes_do_dono(ATENDENTE) == []
+
+
+@pytest.mark.parametrize("quando", ["daqui a 1 minuto", "daqui a 3 minutos"])
+def test_daqui_a_poucos_minutos_ja_gera_o_cartao(ambiente, quando):
+    _, corpo, _ = pedir(ambiente, roteiro=roteiro_criar_automacao(quando=quando))
+
+    assert corpo["tipo"] == "confirmacao", corpo
+    assert valores_do_cartao(corpo)["Quando"].startswith(("Hoje, ", "Amanhã, "))
 
 
 def test_o_horario_que_vence_enquanto_o_cartao_espera_e_recusado_ao_confirmar(ambiente):

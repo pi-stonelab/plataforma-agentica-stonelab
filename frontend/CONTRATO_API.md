@@ -891,17 +891,17 @@ Horas e dias valem no fuso de Brasília.
 }
 ```
 - `frequencia`: `"diaria"` \| `"dias_uteis"` \| `"semanal"` \| `"uma_vez"`. `dias_semana`: números de 0 (segunda) a 6 (domingo); só vale em `"semanal"` (ao menos um dia) e vem `[]` nas outras. `hora`: `"HH:MM"`. `data`: `"AAAA-MM-DD"` (dia no horário de Brasília), obrigatória em `"uma_vez"` e `null` nas outras.
-- **Execução única (`"uma_vez"`)**: roda uma vez, na `data` e `hora`, e não se repete. Na criação ou ao ativar, o horário precisa estar ao menos 5 minutos à frente (`422` com a mensagem em português se não estiver). Ao rodar, a automação fica `ativa: false` com `motivo_pausa: "concluida"`. Se a API estava fora do ar no horário, ela ainda roda até 24 horas depois; passando disso, fica `ativa: false` com `motivo_pausa: "perdida"` e não roda. Nenhum dos dois é falha nem vira faixa na lista; o detalhe troca "Retomar" por "Agendar de novo" (abre a edição, com outra data). Não há aviso novo: o resultado fica no histórico e no selo da automação.
+- **Execução única (`"uma_vez"`)**: roda uma vez, na `data` e `hora`, e não se repete. Na criação ou ao ativar, o horário precisa estar ao menos 1 minuto à frente (`422` com a mensagem em português se não estiver). Ao rodar, a automação fica `ativa: false` com `motivo_pausa: "concluida"`. Se a API estava fora do ar no horário, ela ainda roda até 24 horas depois; passando disso, fica `ativa: false` com `motivo_pausa: "perdida"` e não roda. Nenhum dos dois é falha nem vira faixa na lista; o detalhe troca "Retomar" por "Agendar de novo" (abre a edição, com outra data). Não há aviso novo: o resultado fica no histórico e no selo da automação.
 - `agenda_texto`: a agenda em português, pronta para mostrar ("Todo dia às 09:00", "Dias úteis às 08:30", "Toda segunda e quinta às 09:00"). O front também monta esse texto enquanto a pessoa edita o formulário, com a mesma regra; se os dois divergirem, vale o do back-end depois de salvar.
 - `ativa` e `motivo_pausa`: com `ativa: false`, `motivo_pausa` é `"manual"` (a pessoa pausou), `"falhas_seguidas"` ou `"sem_acesso"` (perdeu o acesso ao agente), ou, só na execução única, `"concluida"` ou `"perdida"`. Os dois do meio viram faixa vermelha na lista. Com `ativa: true`, é `null`.
 - `proxima_execucao`: ISO 8601 com `-03:00`, ou `null` se pausada.
 - `ultima_execucao`: `null` se nunca rodou. `situacao` como em `ExecucaoAutomacao`.
 - `pendencias`: quantas execuções esperam resposta ou decisão da pessoa (inclui a da `ultima_execucao`, se for o caso).
 - `criada_por`: `"tela"` (formulário) ou `"chat"` (ferramenta `criar_automacao`, abaixo). Com `"chat"`, a lista escreve "Criada pelo chat" na linha de resumo e o detalhe mostra o selo.
-- `envio`: para onde o resultado vai, ou `null` (a automação só deixa o resultado numa conversa). Um único destino por automação na tela (a API aceita até 3).
+- `envio`: para onde o resultado vai, ou `null` (a automação só deixa o resultado numa conversa). Até 10 destinos por automação, de formas diferentes ou da mesma forma (dois e-mails, dois canais do Slack), sem repetir nenhum. Cada destino recebe uma mensagem por execução.
   `destinos[].ferramenta` é `"enviar_email"`, `"enviar_mensagem_slack"` ou `"enviar_aviso_telegram"`. `destino_exibido` é o que a tela mostra: o e-mail **sempre mascarado**
   (a API nunca devolve o endereço inteiro, nem na lista, nem no detalhe). Em Slack e Telegram vem também `destino`, o apelido do canal ou chat, para o formulário marcar a escolha.
-  `sozinho: false` deixa cada envio na caixa "Aguardando você" para a pessoa conferir e enviar; `true` envia sem ninguém, só nas execuções da agenda e só para o destino fixado.
+  `sozinho: false` deixa cada envio na caixa "Aguardando você" para a pessoa conferir e enviar; `true` envia sem ninguém, só nas execuções da agenda e só para os destinos fixados (no máximo uma mensagem por destino).
   `liberar_texto_de_terceiros` só vale com `sozinho: true`. `resumo` é a frase pronta para a tela.
 - Custo, retorno e tempo economizado **não existem** na automação (`custo`, `retorno` e `minutos_economizados` saíram; o Monitoramento cuida de custo). O front não mostra nem envia nenhum dos três.
 
@@ -933,7 +933,7 @@ Saída `200`: `Automacao[]` da pessoa logada, sem `execucoes`. A tela mostra na 
   }
 }
 ```
-`envio` é opcional. No e-mail, `destino` é o endereço digitado; em Slack e Telegram, o `destino` de `GET /automacoes/destinos`. Dados do envio inválidos: `422`.
+`envio` é opcional. No e-mail, `destino` é o endereço digitado; em Slack e Telegram, o `destino` de `GET /automacoes/destinos`. Dados do envio inválidos, destino repetido ou mais de 10 destinos: `422`.
 Execução única: `"frequencia": "uma_vez", "dias_semana": [], "hora": "14:30", "data": "2026-12-15"`.
 Saída `201`: a `Automacao` criada (`ativa: true`, `criada_por: "tela"`). `ativa` também é aceito (padrão `true`).
 - Erros: `404` se a pessoa não vê o agente (ou ele não existe); `403` se vê, mas não pode executar; `422` com mensagem em português para nome vazio ou com mais de 80 caracteres, instrução vazia ou com mais de 1000, agenda inválida, limite de 10 ativas e **dado pessoal** na instrução (CPF, cartão, e-mail ou telefone; o código do lojista, como `M00001`, pode).
@@ -944,7 +944,7 @@ A tela de detalhe consulta esta rota a cada poucos segundos enquanto a `ultima_e
 
 #### `PATCH /automacoes/{id}`
 Corpo parcial: só os campos que a pessoa mudou (`nome`, `agente_id`, `instrucao`, `frequencia`, `dias_semana`, `hora`, `data`, `ativa`, `envio`).
-`envio: null` apaga o envio. Para trocar só o modo (fila ou sozinho) sem digitar o e-mail de novo, o front manda o destino do e-mail sem `destino` (`{"ferramenta": "enviar_email"}`): a API mantém o endereço guardado. O front **não reenvia** o `agente_id` se ele não mudou, para não revalidar um agente que a pessoa já não pode usar.
+`envio: null` apaga o envio. Para trocar só o modo (fila ou sozinho) sem digitar o e-mail de novo, o front manda o destino do e-mail sem `destino` e com `manter`, a posição dele na lista que a API devolveu (`{"ferramenta": "enviar_email", "manter": 0}`): a API mantém o endereço guardado nessa posição. Sem `manter`, vale o único e-mail guardado; havendo dois ou mais, o destino sem valor é recusado (`422`). O front **não reenvia** o `agente_id` se ele não mudou, para não revalidar um agente que a pessoa já não pode usar.
 `dias_semana: []` com `frequencia` diferente de `"semanal"` é válido. Saída `200`: a `Automacao` (sem `execucoes`; o front mantém o histórico que já tinha).
 - Reativar (`ativa: true`) zera `falhas_seguidas` e `motivo_pausa` e recalcula `proxima_execucao`. Pausar (`ativa: false`) grava `motivo_pausa: "manual"`.
 - Mudar o `agente_id` ou a `instrucao` vale a partir da próxima execução.

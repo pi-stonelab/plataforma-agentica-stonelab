@@ -557,11 +557,11 @@ export function criarAutomacoesMock({ banco, salvar, novoId, enviadoPorDe }) {
     return automacao;
   }
 
-  const MENSAGEM_ANTECEDENCIA = "Esse horário já passou ou está a menos de 5 minutos. Escolha um horário mais à frente.";
+  const MENSAGEM_ANTECEDENCIA = "Esse horário já passou ou está a menos de 1 minuto. Escolha um horário mais à frente.";
 
-  /** A execução única precisa estar pelo menos 5 minutos à frente. */
+  /** A execução única precisa estar pelo menos 1 minuto à frente. */
   function conferirAdiante({ frequencia, data, hora }) {
-    if (frequencia === "uma_vez" && instanteDaData(data, hora) < Date.now() + 5 * 60000) throw new ErroApi(422, MENSAGEM_ANTECEDENCIA, "validacao");
+    if (frequencia === "uma_vez" && instanteDaData(data, hora) < Date.now() + 60000) throw new ErroApi(422, MENSAGEM_ANTECEDENCIA, "validacao");
   }
 
   function criar(usuario, corpo) {
