@@ -46,7 +46,7 @@ O mock (`js/mock/servidor.js`) é uma implementação de referência desse contr
 | Diego (Colaborador, Financeiro) | Relatório Semanal: "Envie o resumo da semana por e-mail" (sem endereço: vai para uma colega, sem exigir a conferência) → **confirmação em duas etapas**. Cobrança e Multas: "transações do CLI-0007" → **falha controlada** (core fora do ar) que vira alerta no Monitoramento |
 | Bruno / Fernanda (Supervisores) | Veem os agentes da área inteira; Monitoramento com escopo da área |
 | Ana (Admin) | Vê tudo, inclusive o agente desativado (só consulta) |
-| Gabriela (Gestor de acessos) | Não vê agentes nem ferramentas |
+| Gabriela (Gestor de acessos) | Não vê agentes nem ferramentas; na tela Acessos troca e remove o perfil das outras contas e cria contas novas |
 
 ## Estrutura
 

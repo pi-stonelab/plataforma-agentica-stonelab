@@ -106,6 +106,8 @@ function carregar() {
     alertas: structuredClone(ALERTAS_INICIAIS),
   };
   db.conectores ||= {};
+  db.perfis ||= {};
+  aplicarPerfis();
   if (!db.agentes.some((a) => a.id === AGENTE_GERAL.id)) db.agentes.unshift(structuredClone(AGENTE_GERAL));
   db.historico = gerarHistorico();
   if (!guardado) semearConversas();
@@ -154,7 +156,7 @@ function semearConversas() {
 function usuarioDoToken(token) {
   const id = typeof token === "string" && token.startsWith("mock.") ? token.slice(5) : null;
   const usuario = USUARIOS.find((u) => u.id === id);
-  if (!usuario) throw new ErroApi(401, "Sua sessão expirou. Entre novamente.");
+  if (!usuario?.perfil) throw new ErroApi(401, "Sua sessão expirou. Entre novamente.");
   return usuario;
 }
 
@@ -403,7 +405,7 @@ rota("GET", "/health", () => ({ status: "ok", modo: "mock" }));
 
 rota("POST", "/auth/login", ({ corpo }) => {
   const usuario = USUARIOS.find((u) => u.email.toLowerCase() === String(corpo?.email || "").trim().toLowerCase());
-  if (!usuario || corpo?.senha !== SENHA_DEMO) throw new ErroApi(401, "E-mail ou senha inválidos.");
+  if (!usuario?.perfil || corpo?.senha !== SENHA_DEMO) throw new ErroApi(401, "E-mail ou senha inválidos.");
   return { token: `mock.${usuario.id}`, tipo: "bearer" };
 });
 
@@ -423,7 +425,7 @@ const usuarioDoEmail = (email) => USUARIOS.find((u) => u.email.toLowerCase() ===
 
 rota("POST", "/auth/link", ({ corpo }) => {
   const usuario = usuarioDoEmail(corpo?.email);
-  if (usuario) linksDaDemo.set(tokenDeLink(), { usuarioId: usuario.id, expira: Date.now() + VALIDADE_DO_LINK_MIN * 60000 });
+  if (usuario?.perfil) linksDaDemo.set(tokenDeLink(), { usuarioId: usuario.id, expira: Date.now() + VALIDADE_DO_LINK_MIN * 60000 });
   return { mensagem: MENSAGEM_PEDIDO_DE_LINK, validade_minutos: VALIDADE_DO_LINK_MIN };
 });
 
@@ -439,7 +441,7 @@ rota("POST", "/auth/link/entrar", ({ corpo }) => {
 /** O último link pedido para este e-mail e ainda valendo, ou null (o "e-mail" da demonstração). */
 export function linkDaDemonstracao(email) {
   const usuario = usuarioDoEmail(email);
-  if (!usuario) return null;
+  if (!usuario?.perfil) return null;
   const doUsuario = [...linksDaDemo].filter(([, dados]) => dados.usuarioId === usuario.id && dados.expira > Date.now());
   return doUsuario.at(-1)?.[0] ?? null;
 }
@@ -525,6 +527,82 @@ rota("POST", "/conectores/smtp", comConectores((usuario, pessoa, { corpo }) => c
 rota("PUT", "/conectores/preferencias", comConectores((usuario, pessoa, { corpo }) => conectores.definirEnvio(usuario, pessoa, corpo?.envio_de_email)));
 rota("POST", "/conectores/telegram/vincular", comConectores((usuario, pessoa) => conectores.vincularTelegram(usuario, pessoa)));
 rota("POST", "/conectores/telegram/conferir", comConectores((usuario, pessoa) => conectores.conferirTelegram(usuario, pessoa)));
+
+// ----- gestão de acessos (CONTRATO_API.md, 6.8) -----
+// O perfil de cada conta da demo pode ser trocado pelo Gestor de acessos. As trocas ficam em `db.perfis` (null: sem
+// acesso) e voltam ao original em "Reiniciar demo". Todas as contas do mock têm área, então qualquer perfil serve.
+const PERFIS_ORIGINAIS = Object.fromEntries(USUARIOS.map((u) => [u.id, u.perfil]));
+const ORDEM_DOS_PERFIS = ["Colaborador", "Supervisor", "Auditor", "AdminGlobal", "GestorDeAcessos"];
+// Conta nova não tem cargo: só perfis sem ferramentas (como no back-end). Ela entra pelo e-mail digitado na tela de login.
+const PERFIS_DE_CONTA_NOVA = ["Auditor", "AdminGlobal", "GestorDeAcessos"];
+const EMAIL_VALIDO = /^[^@\s,;<>()"']+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
+
+function aplicarPerfis() {
+  db.contas_criadas ||= [];
+  for (const nova of db.contas_criadas) {
+    PERFIS_ORIGINAIS[nova.id] ??= nova.perfil;
+    if (!USUARIOS.some((u) => u.id === nova.id)) USUARIOS.push(structuredClone(nova));
+  }
+  for (const u of USUARIOS) u.perfil = Object.hasOwn(db.perfis, u.id) ? db.perfis[u.id] : PERFIS_ORIGINAIS[u.id];
+}
+
+function fichaDeAcesso(pessoa, gestor) {
+  return {
+    id: pessoa.id, nome: pessoa.nome, email: pessoa.email, perfil: pessoa.perfil ?? null, area: pessoa.area ?? null,
+    situacao: "ativo", perfis_possiveis: pessoa.area ? ORDEM_DOS_PERFIS : PERFIS_DE_CONTA_NOVA, voce: pessoa.id === gestor.id,
+  };
+}
+
+function alvoDoGestor(gestor, id) {
+  if (gestor.perfil !== "GestorDeAcessos") throw new ErroApi(403, "Acesso negado.");
+  const pessoa = USUARIOS.find((u) => u.id === id);
+  if (!pessoa) throw new ErroApi(404, "Pessoa não encontrada.");
+  if (pessoa.id === gestor.id) throw new ErroApi(403, "Você não pode alterar o próprio perfil.");
+  return pessoa;
+}
+
+function gravarPerfil(pessoa, perfil) {
+  db.perfis[pessoa.id] = perfil;
+  aplicarPerfis();
+  salvar();
+}
+
+rota("GET", "/acessos", ({ usuario }) => {
+  if (usuario.perfil !== "GestorDeAcessos") throw new ErroApi(403, "Acesso negado.");
+  const pessoas = [...USUARIOS].sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
+  return { pessoas: pessoas.map((p) => fichaDeAcesso(p, usuario)), perfis_para_conta_nova: PERFIS_DE_CONTA_NOVA };
+});
+
+rota("POST", "/acessos", ({ usuario, corpo }) => {
+  if (usuario.perfil !== "GestorDeAcessos") throw new ErroApi(403, "Acesso negado.");
+  const nome = String(corpo?.nome ?? "").split(/\s+/).filter(Boolean).join(" ");
+  const email = String(corpo?.email ?? "").trim().toLowerCase();
+  if (nome.length < 2 || nome.length > 120) throw new ErroApi(422, "Digite o nome da pessoa (de 2 a 120 caracteres, sem símbolos de controle).");
+  if (email.length > 254 || !EMAIL_VALIDO.test(email)) throw new ErroApi(422, "Digite um e-mail válido.");
+  if (!PERFIS_DE_CONTA_NOVA.includes(corpo?.perfil)) {
+    throw new ErroApi(422, "Conta nova não tem cargo no diretório de funcionários: só recebe Auditor, Admin global ou Gestor de acessos.");
+  }
+  if (USUARIOS.some((u) => u.email.toLowerCase() === email)) throw new ErroApi(409, "Já existe uma conta com este e-mail.");
+  const nova = { id: novoId("u"), nome, email, perfil: corpo.perfil, area: null, areas_extras: [], carteira: [] };
+  db.contas_criadas.push(nova);
+  aplicarPerfis();
+  salvar();
+  return fichaDeAcesso(USUARIOS.find((u) => u.id === nova.id), usuario);
+});
+
+rota("PUT", "/acessos/:id", ({ usuario, p, corpo }) => {
+  const pessoa = alvoDoGestor(usuario, p.id);
+  if (!ORDEM_DOS_PERFIS.includes(corpo?.perfil)) throw new ErroApi(422, "Perfil desconhecido.", "validacao");
+  if (pessoa.perfil !== corpo.perfil) gravarPerfil(pessoa, corpo.perfil);
+  return fichaDeAcesso(pessoa, usuario);
+});
+
+rota("DELETE", "/acessos/:id", ({ usuario, p }) => {
+  const pessoa = alvoDoGestor(usuario, p.id);
+  if (!pessoa.perfil) throw new ErroApi(409, "Esta pessoa já está sem acesso.");
+  gravarPerfil(pessoa, null);
+  return fichaDeAcesso(pessoa, usuario);
+});
 
 // ----- criação guiada -----
 function buscarRascunho(id, usuario) {

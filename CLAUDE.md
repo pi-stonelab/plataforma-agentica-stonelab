@@ -208,6 +208,10 @@ POST /conversas                  → abre conversa com um agente
 POST /conversas/{id}/mensagens   → {resposta, tipo: "final"|"pergunta", trajetoria: [...]}
 GET  /conversas/{id}             → histórico
 GET  /auditoria                  → trilha de acesso (só Auditor)
+GET  /acessos                    → pessoas e perfis (só GestorDeAcessos)
+POST /acessos                    → cria conta sem cargo (Auditor, AdminGlobal ou GestorDeAcessos)
+PUT  /acessos/{id}               → atribui perfil (nunca o próprio)
+DELETE /acessos/{id}             → remove o acesso (perfil vazio: 401 no pedido seguinte)
 ```
 
 ## Caminho de uma mensagem

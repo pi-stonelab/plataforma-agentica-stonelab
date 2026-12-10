@@ -111,6 +111,7 @@ export const ROTULOS = {
     AdminGlobal: "Admin global",
     Supervisor: "Supervisor",
     Colaborador: "Colaborador",
+    Auditor: "Auditor",
     GestorDeAcessos: "Gestor de acessos",
   },
   area: {

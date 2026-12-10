@@ -201,7 +201,8 @@ function linhaAgente(a, ir) {
 function painelGestor() {
   return h("section", { class: "cartao" },
     vazio("usuarios", "Gestão de acessos",
-      "Seu perfil atribui e remove perfis de outras pessoas (nunca o próprio). A tela de gestão de perfis chega na Sprint 3.",
+      "Seu perfil atribui e remove perfis de outras pessoas (nunca o próprio).",
+      h("a", { class: "botao primario", href: "#/acessos" }, "Abrir acessos"),
     ),
   );
 }

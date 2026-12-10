@@ -169,6 +169,21 @@ def test_modo_terminal_mostra_o_link_e_nao_envia(cliente, monkeypatch, capsys):
     assert LINK_RE.search(capsys.readouterr().out)
 
 
+def test_modo_terminal_manda_por_email_o_link_de_endereco_real(cliente, monkeypatch, capsys):
+    # Conta com e-mail de domínio real (montado em partes: o repositório não guarda e-mail real em texto).
+    real = "pessoa.nova@" + "empresa-real" + ".com.br"
+    with SessaoLocal() as sessao:
+        sessao.add(models.Usuario(id="C0000000001", nome="Pessoa Nova", email=real, senha_hash="x", perfil="Auditor"))
+        sessao.commit()
+    monkeypatch.setattr(configuracao, "link_de_acesso_no_terminal", True)
+    pedir(cliente, real)
+    pedir(cliente, email_de("F0001"))
+    assert [m["para"] for m in apoio_smtp.enviadas()] == [real]
+    saida = capsys.readouterr().out
+    assert real not in saida
+    assert email_de("F0001") in saida
+
+
 def test_endereco_invalido_na_configuracao_nao_envia(cliente, monkeypatch):
     monkeypatch.setattr(configuracao, "link_de_acesso_url", "javascript:alert(1)")
     assert pedir(cliente, email_de("F0001")).status_code == 202
@@ -264,3 +279,22 @@ def test_entrada_fica_na_auditoria(cliente):
     with SessaoLocal() as sessao:
         acoes = [(e.acao, e.permitido) for e in sessao.scalars(select(models.Auditoria))]
     assert acoes == [(link_de_acesso.ACAO_PEDIDO, True), (link_de_acesso.ACAO_ENTRADA, True)]
+
+
+# ---------------------------------------------------------------- e-mail do .env com o uvicorn direto
+def test_email_do_env_vale_sem_estar_no_ambiente(tmp_path, monkeypatch):
+    (tmp_path / ".env").write_text(
+        "EMAIL_SMTP_HOST=smtp.exemplo.test\nEMAIL_REMETENTE=plataforma@stonelab.test\nOUTRA=1\n", encoding="utf-8"
+    )
+    monkeypatch.chdir(tmp_path)
+    for chave in link_de_acesso.CHAVES_DE_EMAIL:
+        monkeypatch.delenv(chave, raising=False)
+    ambiente = link_de_acesso.ambiente_de_email()
+    assert ambiente == {"EMAIL_SMTP_HOST": "smtp.exemplo.test", "EMAIL_REMETENTE": "plataforma@stonelab.test"}
+
+
+def test_ambiente_vence_o_env_mesmo_vazio(tmp_path, monkeypatch):
+    (tmp_path / ".env").write_text("EMAIL_SMTP_HOST=smtp.exemplo.test\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("EMAIL_SMTP_HOST", "")
+    assert link_de_acesso.ambiente_de_email()["EMAIL_SMTP_HOST"] == ""

@@ -36,9 +36,14 @@ class Configuracao(BaseSettings):
     # link de outra pessoa). O ?mock=0 faz o navegador de quem abre o link usar o back-end real.
     link_de_acesso_url: str = "http://127.0.0.1:8000/app/?mock=0"
     link_de_acesso_minutos: int = Field(default=15, ge=1, le=60)
-    # Só em desenvolvimento: mostra o link no terminal do uvicorn (as contas da demo são @stonesim.example e o e-mail
-    # não chega a ninguém). Nunca ligar fora da máquina de quem desenvolve: o link entra na conta.
+    # Só em desenvolvimento e na demonstração: mostra no terminal do uvicorn o link dos endereços de exemplo (.example,
+    # .test), como as contas da demo (@stonesim.example), que não recebem e-mail. Endereço real continua recebendo o link
+    # por e-mail. Nunca ligar num servidor aberto: quem lê o terminal entra nessas contas.
     link_de_acesso_no_terminal: bool = False
+    # E-mail do primeiro Gestor de acessos (conta G0001, criada pelo seed). Vazio: o endereço da demo
+    # (gestao.acessos@stonesim.example). Com um e-mail real, o gestor recebe o link de acesso na caixa dele e autoriza
+    # os outros e-mails na tela Acessos. Fica no .env, e não no código: o repositório é público.
+    gestor_inicial_email: str = ""
     # Senha das contas da demo (python -m app.seed); --senha na linha de comando vence.
     seed_senha_demo: SecretStr | None = None
 

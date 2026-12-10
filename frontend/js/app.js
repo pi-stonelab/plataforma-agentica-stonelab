@@ -10,6 +10,7 @@
 //   #/criar                     criação guiada de agentes
 //   #/criar/<rascunhoId>        continua um rascunho
 //   #/monitoramento             custos, desempenho e alertas
+//   #/acessos                   gestão de acessos: atribuir e remover perfis (só o Gestor de acessos)
 //   #/conectores                contas externas de cada pessoa e integrações da plataforma
 //   #/automacoes                agentes que rodam sozinhos numa agenda, e o que espera a resposta da pessoa
 //   #/automacoes/nova           nova automação pelo formulário (?sugestao=<id> chega preenchido)
@@ -31,6 +32,7 @@ import { telaCriacao } from "./telas/criacao.js";
 import { telaMonitoramento } from "./telas/monitoramento.js";
 import { telaConectores } from "./telas/conectores.js";
 import { telaAutomacoes, usaAutomacoes } from "./telas/automacoes.js";
+import { telaAcessos } from "./telas/acessos.js";
 
 aplicarTema();
 const raiz = document.getElementById("app");
@@ -40,6 +42,7 @@ let limparTelaAnterior = null;
 const NAVEGACAO = [
   { rota: "painel", rotulo: "Início", icone: "painel" },
   { rota: "chat", rotulo: "Conversas", icone: "chat" },
+  { rota: "acessos", rotulo: "Acessos", icone: "usuarios", esconder: (u) => u.perfil !== "GestorDeAcessos" },
   { rota: "automacoes", rotulo: "Automações", icone: "automacao", esconder: (u) => !usaAutomacoes(u), selo: "selo-automacoes" },
   { rota: "criar", rotulo: "Criar agente", icone: "criar", esconder: (u) => u.perfil === "GestorDeAcessos", separado: true },
   { rota: "conectores", rotulo: "Conectores", icone: "conectores", esconder: (u) => u.perfil === "GestorDeAcessos", secundario: true },
@@ -47,7 +50,7 @@ const NAVEGACAO = [
 ];
 
 const TELAS = {
-  painel: telaPainel, chat: telaChat, criar: telaCriacao, monitoramento: telaMonitoramento, conectores: telaConectores, automacoes: telaAutomacoes,
+  painel: telaPainel, chat: telaChat, criar: telaCriacao, monitoramento: telaMonitoramento, conectores: telaConectores, automacoes: telaAutomacoes, acessos: telaAcessos,
 };
 
 const INTERVALO_DO_SELO_MS = 60000;
@@ -216,7 +219,7 @@ function barraLateral(usuario, rotaAtual) {
         h("div", { class: "avatar", "aria-hidden": "true" }, iniciais(usuario.nome)),
         h("div", { class: "textos" },
           h("div", { class: "nome" }, usuario.nome),
-          h("div", { class: "perfil" }, `${ROTULOS.perfil[usuario.perfil] ?? usuario.perfil} · ${ROTULOS.area[usuario.area] ?? usuario.area}`),
+          h("div", { class: "perfil" }, [ROTULOS.perfil[usuario.perfil] ?? usuario.perfil, usuario.area ? ROTULOS.area[usuario.area] ?? usuario.area : null].filter(Boolean).join(" · ")),
         ),
         h("button", { class: "botao-sair", type: "button", onclick: sair, title: "Sair", "aria-label": "Sair" }, icone("sair")),
       ),

@@ -522,6 +522,17 @@ table.tabela { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
 .alternador button { border: 0; background: var(--superficie); padding: 7px 14px; cursor: pointer; font-weight: 600; font-size: 0.86rem; }
 .alternador button[aria-pressed="true"] { background: var(--marca-escura); color: #fff; }
 
+/* ---------- Acessos ---------- */
+.lista-acessos { list-style: none; margin: 0; padding: 0; }
+.acesso { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--borda); }
+.lista-acessos .acesso:first-child { border-top: 0; padding-top: 0; }
+.acesso-pessoa { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.acesso-pessoa .linha { gap: 6px; }
+.acesso-pessoa > .texto-3 { overflow-wrap: anywhere; }
+.acesso-controles { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.acesso-controles select.entrada { width: 190px; min-height: 40px; padding: 7px 10px; }
+.acesso-perfil-fixo { font-weight: 600; }
+
 /* ---------- Conectores ---------- */
 .busca-conector { width: 240px; padding: 7px 10px; }
 .conectores { display: flex; flex-direction: column; gap: 22px; }
@@ -846,6 +857,9 @@ table.tabela { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
   .item-automacao .nome, .item-automacao .resumo { white-space: normal; overflow-wrap: anywhere; }
   .item-automacao .estado { grid-column: 2; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
   .item-automacao > .icone:last-child { grid-column: 3; grid-row: 1; }
+  .acesso { grid-template-columns: 36px minmax(0, 1fr); }
+  .acesso-controles { grid-column: 2; justify-content: flex-start; }
+  .acesso-controles select.entrada { flex: 1; min-width: 0; width: auto; }
 }
 @media (max-width: 520px) {
   .grade.colunas-4 { grid-template-columns: 1fr 1fr; }
