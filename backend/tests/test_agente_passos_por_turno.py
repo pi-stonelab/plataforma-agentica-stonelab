@@ -1,5 +1,5 @@
-"""Passos por turno: o limite da KAN-38 (10) continua valendo para o chat; só quem passa `contexto["max_passos"]`
-(as automações) ganha mais, até o teto. A repetição e o prazo do turno seguem valendo com qualquer limite."""
+"""Passos por turno: o limite do motor (`MAX_PASSOS`, 50; a KAN-38 previa 10) vale para o chat; quem passa `contexto["max_passos"]`
+(as automações) troca o limite, até o teto. A repetição e o prazo do turno seguem valendo com qualquer limite."""
 
 import inspect
 import unittest
@@ -38,7 +38,7 @@ class TestPassosPorTurno(unittest.TestCase):
         self.assertEqual(chamadas, agente.MAX_PASSOS)
         self.assertEqual(turno.resposta, agente.MENSAGEM_LIMITE_PASSOS)
 
-    def test_contexto_com_mais_passos_roda_mais_e_a_mensagem_diz_quantos(self):
+    def test_contexto_troca_o_limite_e_a_mensagem_diz_quantos(self):
         turno, chamadas = rodar_lendo_sempre({"max_passos": 15})
         self.assertEqual((turno.tipo, turno.motivo), ("limite", "max_passos"))
         self.assertEqual((chamadas, len(turno.trajetoria)), (15, 15))
@@ -83,6 +83,6 @@ class TestPassosDasAutomacoes(unittest.TestCase):
         parametro = inspect.signature(orquestrador.executar_agente).parameters["max_passos"]
         self.assertIsNone(parametro.default)
 
-    def test_o_padrao_das_automacoes_fica_entre_o_do_chat_e_o_teto(self):
+    def test_o_padrao_das_automacoes_segue_o_do_chat_e_cabe_no_teto(self):
         padrao = Configuracao.model_fields["automacoes_max_passos"].default
-        self.assertTrue(agente.MAX_PASSOS < padrao <= agente.PASSOS_MAXIMOS_POR_TURNO)
+        self.assertTrue(agente.MAX_PASSOS <= padrao <= agente.PASSOS_MAXIMOS_POR_TURNO)

@@ -21,7 +21,7 @@ logger = logging.getLogger("agente_atendimento")
 logger.addHandler(logging.NullHandler())  # quem usa o agente decide para onde vão os logs
 
 # ---------- CONFIGURAÇÃO ----------
-MAX_PASSOS = 10         # KAN-38: mais de 10 etapas sem terminar interrompe o turno
+MAX_PASSOS = 50         # a KAN-38 previa 10; o grupo subiu para 50: passar disso sem terminar interrompe o turno
 MAX_REPETICOES = 3      # KAN-38: mesma ferramenta e mesmos argumentos 3 vezes seguidas = loop
 MAX_CHARS_MD = 6000     # limite de texto de cada leitura e de cada resultado enviado ao modelo
 MAX_TURNOS_HISTORICO = 10  # quantos pares pergunta/resposta anteriores entram no prompt
@@ -33,10 +33,10 @@ SEGUNDOS_POR_TURNO = 300
 # Teto do prazo vindo do contexto (BAIXO-7 da auditoria C): acima disso (ex.: 1e308) volta ao padrão.
 # SEM FONTE: pouco mais de três vezes o padrão, escolhido para impedir um turno sem prazo na prática.
 SEGUNDOS_MAXIMOS_POR_TURNO = 1000
-# Teto de passos vindo do contexto. SEM FONTE: o dobro do limite da KAN-38, escolhido para impedir um turno sem fim na
+# Teto de passos vindo do contexto. SEM FONTE: o mesmo valor do MAX_PASSOS, escolhido para impedir um turno sem fim na
 # prática. Só quem roda sem ninguém esperando a resposta (as automações) passa `contexto["max_passos"]`; o chat e o
 # terminal seguem em MAX_PASSOS. A repetição (MAX_REPETICOES) e o prazo do turno continuam valendo.
-PASSOS_MAXIMOS_POR_TURNO = 20
+PASSOS_MAXIMOS_POR_TURNO = MAX_PASSOS
 
 NOME_EMPRESA = "Stone"
 AGENTE_ID = "agente_atendimento"

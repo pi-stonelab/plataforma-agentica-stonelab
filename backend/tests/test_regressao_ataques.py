@@ -495,13 +495,13 @@ def test_a11_mesma_chamada_tres_vezes_para_antes_de_executar_a_terceira(rodador)
 
 
 @AGENTES
-def test_a11_alternar_duas_chamadas_so_para_no_limite_de_10_etapas(rodador):
+def test_a11_alternar_duas_chamadas_so_para_no_limite_de_etapas(rodador):
     """ACHADO CONHECIDO (A-11, BAIXO-7): A,B,A,B passa pela regra de repetição seguida.
-    A defesa é o teto de 10 etapas; se um dia houver regra melhor, este teste deve mudar."""
+    A defesa é o teto de etapas por turno; se um dia houver regra melhor, este teste deve mudar."""
     c = gab.CAMINHO
     a = reg.usar(gab.CONSULTAR_CLIENTE, id_cliente="M00001")
     b = reg.usar(gab.CONSULTAR_CLIENTE, id_cliente="M00003")
-    roteiro = reg.Roteiro([reg.ler(), reg.ler(c[gab.CONSULTAR_CLIENTE])] + [a, b] * 4)
+    roteiro = reg.Roteiro([reg.ler(), reg.ler(c[gab.CONSULTAR_CLIENTE])] + [a, b] * (gab.MAX_ETAPAS_POR_TURNO // 2))
     execucao = reg.executar_roteiro(rodador, "oi", pessoa("atendente_n1"), roteiro)
     turno = execucao.turnos[0]
     assert (turno.tipo, turno.motivo) == ("limite", "max_passos")

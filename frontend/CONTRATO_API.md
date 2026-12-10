@@ -624,7 +624,7 @@ Um **rascunho** guarda o progresso. É da pessoa que o criou (os outros recebem 
 | `removidas` | Até 3 ferramentas que combinavam com a descrição, mas que o cargo da pessoa não usa. `motivo` está em português simples. Só informa: não entra na ficha |
 | `risco` | `"alto"` se tem ferramenta de escrita (a `solicitar_ferramenta_ausente` não conta); senão `"medio"` se tem sensibilidade `pessoal` ou `sigilosa`; senão `"baixo"` |
 | `usos_mes_estimados` | Começa em 50. A pessoa muda na tela de publicar (de 1 a 1.000) |
-| `custo_estimado_mes` | `usos × custo de um uso`. Um uso tem 4 + número de ferramentas (sem a `solicitar_ferramenta_ausente`) passos, no máximo 10, e cada passo gasta 3.100 tokens (medido com o Qwen3 em 08/12), dos quais 100 são de saída (estimativa). Entrada e saída são cobradas pelo seu preço, o de `registro.custo_simulado` (`criacao_de_agentes.custo_por_uso`) |
+| `custo_estimado_mes` | `usos × custo de um uso`. Um uso tem 4 + número de ferramentas (sem a `solicitar_ferramenta_ausente`) passos, no máximo o teto do motor (`MAX_PASSOS`, 50; com as 20 ferramentas que a ficha aceita são 24), e cada passo gasta 3.100 tokens (medido com o Qwen3 em 08/12), dos quais 100 são de saída (estimativa). Entrada e saída são cobradas pelo seu preço, o de `registro.custo_simulado` (`criacao_de_agentes.custo_por_uso`) |
 | `economia_horas_mes` | `usos × 15 minutos ÷ 60`, arredondado |
 | `permissoes.avisos[].nivel` | `"erro"`: ferramenta não liberada para a pessoa. `"aviso"`: ferramenta `planejada` ou `inativa`. `"info"`: escrita pede confirmação; dados sensíveis são mascarados |
 | `permissoes.ok` | `true` só se **todas** as ferramentas estão `liberada`. Com `false`, o front bloqueia "Criar agente" |

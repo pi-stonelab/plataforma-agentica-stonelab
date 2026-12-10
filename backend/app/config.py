@@ -2,7 +2,11 @@
 
 from typing import Literal
 
-from agentes.agente_atendimento.agente import PASSOS_MAXIMOS_POR_TURNO, SEGUNDOS_MAXIMOS_POR_TURNO
+from agentes.agente_atendimento.agente import (
+    MAX_PASSOS,
+    PASSOS_MAXIMOS_POR_TURNO,
+    SEGUNDOS_MAXIMOS_POR_TURNO,
+)
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -58,9 +62,9 @@ class Configuracao(BaseSettings):
     # também, mas nada roda sozinho (os testes usam assim).
     automacoes_ligadas: bool = True
     automacoes_intervalo_segundos: float = Field(default=30.0, gt=0)
-    # Passos por turno de uma automação (ninguém espera a resposta). SEM FONTE: 15 foi escolhido porque 10 (KAN-38) parou
-    # uma rodada real com o Qwen. O chat segue em MAX_PASSOS (10).
-    automacoes_max_passos: int = Field(default=15, ge=1, le=PASSOS_MAXIMOS_POR_TURNO)
+    # Passos por turno de uma automação (ninguém espera a resposta). Segue o limite do chat (MAX_PASSOS); o .env troca,
+    # até o teto do motor. Era 15, porque 10 (KAN-38) parou uma rodada real com o Qwen.
+    automacoes_max_passos: int = Field(default=MAX_PASSOS, ge=1, le=PASSOS_MAXIMOS_POR_TURNO)
 
     # Limite de gasto do mês por pessoa, no custo simulado (R$). É só aviso (80% e 100%): nada é bloqueado. 0 desliga o
     # limite do perfil. AdminGlobal, Auditor e GestorDeAcessos não têm limite.

@@ -35,7 +35,7 @@ export const CONFIG = {
   // Sprint 3: resposta do chat por SSE, um evento por passo do agente
   SSE: lerGuardado("stonelab.sse") === "1",
   // limite de passos do agente (agentes/agente_atendimento/agente.py: MAX_PASSOS)
-  MAX_PASSOS: 10,
+  MAX_PASSOS: 50,
   // aviso de gasto (regra da PO: aviso em 80%)
   AVISO_GASTO: 0.8,
 };

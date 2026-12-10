@@ -11,7 +11,7 @@ ferramenta que a plataforma libere para a pessoa que está conversando.
 - Ferramentas: `FERRAMENTAS_DO_AGENTE = tuple(catalogo.nomes())`, todas as do catálogo. Tem que ser
   tupla de nomes; a string `"todas"` viraria uma tupla de letras.
 - Prompt: `SISTEMA`, genérico, em português. Mesmo protocolo LER, USAR, PERGUNTAR, FINAL do atendimento.
-- Motor: o mesmo `rodar_turno` do `agente_atendimento`, com os mesmos limites da KAN-38 (10 passos, 3
+- Motor: o mesmo `rodar_turno` do `agente_atendimento`, com os mesmos limites da KAN-38 (50 passos, subidos de 10; 3
   repetições), o prazo por turno (`SEGUNDOS_POR_TURNO`, sem fonte, escolhido para a demo), o mesmo estado por
   turno e os mesmos logs sem conteúdo. Este módulo só entrega a configuração e `rodar_turno_geral(...)`, que
   chama o motor com ela. O prazo pode ser trocado por turno em `contexto["segundos_por_turno"]`.

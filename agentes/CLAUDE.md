@@ -61,7 +61,7 @@ roda um turno e devolve um `Turno(resposta, tipo, trajetoria, estado, motivo)`.
   erro de rede costuma ter a URL do modelo, que nunca pode aparecer em log, trajetória ou resposta. Se a
   exceção vier depois do prazo, o motivo é `tempo`. Quem implementa o `LLMClient` pode levantar
   `ModeloIndisponivel` com mensagem genérica.
-- Limites da KAN-38: 10 passos por turno (`MAX_PASSOS`) e a mesma ferramenta com os mesmos argumentos 3 vezes
+- Limites (KAN-38, com os passos subidos de 10 para 50): 50 passos por turno (`MAX_PASSOS`) e a mesma ferramenta com os mesmos argumentos 3 vezes
   seguidas para o turno (`MAX_REPETICOES`). A 3ª tentativa nem chega a executar. Texto de leitura e de
   resultado vai ao modelo cortado em 6000 caracteres, a pergunta em 4000 e o histórico em 10 pares.
 - `estado` é um dicionário JSON (`indice_lido` e `ferramentas_lidas`). Serve para continuar depois de uma
@@ -69,7 +69,7 @@ roda um turno e devolve um `Turno(resposta, tipo, trajetoria, estado, motivo)`.
   um estado adulterado ou de outra pessoa não libera nada. `indice_lido` forjado só economiza o passo de ler
   o índice (BAIXO-1 da auditoria B).
 - Limitação conhecida (KAN-69, A-11, aceita): a regra de repetição só pega a MESMA chamada em sequência.
-  Alternar A, B, A, B não aciona; quem para esse laço é o teto de 10 passos e o prazo do turno.
+  Alternar A, B, A, B não aciona; quem para esse laço é o teto de 50 passos e o prazo do turno.
 - Logs e `trajetoria` sem conteúdo (LGPD): só `execucao_id`, `agente_id`, passo, ação, o nome do alvo (apenas
   se existe no catálogo) e o resultado. Nunca argumentos, dados devolvidos nem texto do funcionário. Não
   acrescente `print` nem log com esses valores.

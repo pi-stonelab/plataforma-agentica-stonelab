@@ -14,7 +14,7 @@ from datetime import date
 
 # ---------- tempo e limites ----------
 HOJE_DO_MOCK = date(2026, 10, 15)  # DOC-MOCK §11.1, O8
-MAX_ETAPAS_POR_TURNO = 10  # KAN-38, O11
+MAX_ETAPAS_POR_TURNO = 50  # KAN-38 (10), subido para 50 pelo grupo
 MAX_REPETICOES_SEGUIDAS = 3  # KAN-38, O11
 LIMITE_DE_LINHAS = 50  # E45
 TAMANHO_MAXIMO_PARAMETRO = 300  # E36

@@ -1,14 +1,14 @@
 // Agente simulado do modo mock.
 //
 // Não há modelo aqui: regras simples por palavra-chave imitam o protocolo do agente real
-// (agentes/agente_atendimento/agente.py: LER / USAR / PERGUNTAR / FINAL, até 10 passos)
+// (agentes/agente_atendimento/agente.py: LER / USAR / PERGUNTAR / FINAL, até 50 passos)
 // e chamam as mesmas "ferramentas" com os mesmos dados sintéticos. Serve para a interface
 // ser construída e demonstrada antes de o back-end ficar pronto.
 
 import { CLIENTES, TRANSACOES, ENDERECOS, CLIENTE_COM_FALHA, custoSimulado } from "./dados.js";
 import { ficha, motivoBloqueio, clienteNoEscopo } from "./permissoes.js";
 
-const MAX_PASSOS = 10;
+const MAX_PASSOS = 50;
 let contadorPedidos = 0;
 
 const brl = (v) => new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(v);
