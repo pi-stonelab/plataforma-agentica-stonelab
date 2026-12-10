@@ -18,32 +18,49 @@ const valoresIniciais = () => ({
 });
 
 // ---------- envio do resultado ----------
-// `forma` é o que a pessoa escolhe; a API guarda a ferramenta. `destino` do e-mail fica vazio na edição: a API nunca devolve o endereço.
+// Cada linha é um destino. `forma` é o que a pessoa escolhe e a API guarda a ferramenta. A API nunca devolve o e-mail inteiro,
+// só mascarado (`exibido`): a linha de um e-mail já guardado fica sem `destino` e leva `guardado`, a posição dele na lista da
+// API, que na edição vai como `manter` para a API reaproveitar o endereço. Slack e Telegram trazem o apelido do canal ou chat.
+const LIMITE_DE_DESTINOS = 10;
 const FORMAS_DE_ENVIO = [
-  { valor: "nenhum", rotulo: "Não enviar", ferramenta: null },
   { valor: "email", rotulo: "E-mail", ferramenta: "enviar_email" },
   { valor: "slack", rotulo: "Slack", ferramenta: "enviar_mensagem_slack" },
   { valor: "telegram", rotulo: "Telegram", ferramenta: "enviar_aviso_telegram" },
 ];
+const formaDe = (valor) => FORMAS_DE_ENVIO.find((f) => f.valor === valor);
 const PADRAO_DE_EMAIL = /^[^@\s,;<>()"']+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
 
 function envioVazio() {
-  return { forma: "nenhum", destino: "", sozinho: false, terceiros: false };
+  return { destinos: [], sozinho: false, terceiros: false };
+}
+
+function destinoVazio() {
+  return { forma: "email", destino: "", guardado: null, exibido: "" };
 }
 
 /** O envio que a API devolveu, no formato do formulário. */
 function envioDoFormulario(envio) {
-  const destino = envio?.destinos?.[0];
-  if (!destino) return envioVazio();
-  const forma = FORMAS_DE_ENVIO.find((f) => f.ferramenta === destino.ferramenta)?.valor ?? "nenhum";
-  return { forma, destino: forma === "email" ? "" : destino.destino ?? "", sozinho: envio.sozinho, terceiros: envio.liberar_texto_de_terceiros };
+  const destinos = (envio?.destinos ?? []).flatMap((item, posicao) => {
+    const forma = FORMAS_DE_ENVIO.find((f) => f.ferramenta === item.ferramenta)?.valor;
+    if (!forma) return [];
+    return [{ forma, destino: forma === "email" ? "" : item.destino ?? "", guardado: posicao, exibido: item.destino_exibido ?? "" }];
+  });
+  return { destinos, sozinho: Boolean(envio?.sozinho), terceiros: Boolean(envio?.liberar_texto_de_terceiros) };
 }
 
-/** O `envio` do pedido: None apaga. No e-mail, destino vazio mantém o endereço que a automação já tem. */
-function envioDoPedido({ forma, destino, sozinho, terceiros }) {
-  const ferramenta = FORMAS_DE_ENVIO.find((f) => f.valor === forma)?.ferramenta;
-  if (!ferramenta) return null;
-  return { sozinho, liberar_texto_de_terceiros: sozinho && terceiros, destinos: [{ ferramenta, destino: destino.trim() || null }] };
+/** O `envio` do pedido: null apaga. Na linha de um e-mail guardado e sem endereço digitado vai a posição (`manter`). */
+function envioDoPedido({ destinos, sozinho, terceiros }) {
+  if (!destinos.length) return null;
+  return {
+    sozinho,
+    liberar_texto_de_terceiros: sozinho && terceiros,
+    destinos: destinos.map(({ forma, destino, guardado }) => {
+      const ferramenta = formaDe(forma).ferramenta;
+      const digitado = destino.trim();
+      if (digitado || guardado === null) return { ferramenta, destino: digitado || null };
+      return { ferramenta, destino: null, manter: guardado };
+    }),
+  };
 }
 
 const comInicialMaiuscula = (texto) => texto.charAt(0).toUpperCase() + texto.slice(1);
@@ -213,44 +230,52 @@ export function telaFormularioDeAutomacao({ automacaoId = null, consulta, ir }) 
     const blocoDoEnvio = h("fieldset", { class: "grupo-opcoes bloco-envio" });
 
     /** O envio ainda não funciona para a pessoa: sem a conta ligada a prévia nem é montada e a execução falha. Só avisa, não impede de salvar. */
-    function avisoDeProntidao() {
-      const situacao = estado.destinos.prontidao?.[FORMAS_DE_ENVIO.find((f) => f.valor === e.forma)?.ferramenta];
-      if (!situacao || situacao.pronto !== false) return null;
-      const falta = {
-        email: `A forma de envio de e-mail escolhida (${situacao.forma}) ainda não está pronta.`,
-        slack: "Você ainda não ligou a sua conta do Slack.",
-        telegram: "Você ainda não vinculou o seu Telegram.",
-      }[e.forma];
-      return h("p", { class: "caixa-aviso ajuda-envio", role: "note" }, icone("alerta"), `${falta} Sem isso o envio não é preparado e a execução falha. Resolva em `, h("a", { href: "#/conectores" }, "Conectores"), ".");
+    function avisosDeProntidao() {
+      const formasEmUso = [...new Set(e.destinos.map((linha) => linha.forma))];
+      return formasEmUso.flatMap((forma) => {
+        const situacao = estado.destinos.prontidao?.[formaDe(forma).ferramenta];
+        if (!situacao || situacao.pronto !== false) return [];
+        const falta = {
+          email: `A forma de envio de e-mail escolhida (${situacao.forma}) ainda não está pronta.`,
+          slack: "Você ainda não ligou a sua conta do Slack.",
+          telegram: "Você ainda não vinculou o seu Telegram.",
+        }[forma];
+        return [h("p", { class: "caixa-aviso ajuda-envio", role: "note" }, icone("alerta"), `${falta} Sem isso o envio não é preparado e a execução falha. Resolva em `, h("a", { href: "#/conectores" }, "Conectores"), ".")];
+      });
+    }
+
+    function linhaDoDestino(linha, indice) {
+      const numero = indice + 1;
+      const lista = linha.forma === "slack" ? estado.destinos.enviar_mensagem_slack : estado.destinos.enviar_aviso_telegram;
+      let campo;
+      if (linha.forma === "email") {
+        campo = h("input", {
+          class: "entrada", type: "email", autocomplete: "off", maxlength: 254, "aria-label": `Endereço de e-mail do destino ${numero}`,
+          placeholder: linha.guardado !== null && !linha.destino ? `Mantido: ${linha.exibido}` : "nome@exemplo.example", value: linha.destino,
+          oninput: (ev) => { linha.destino = ev.target.value; },
+        });
+      } else if (lista.length) {
+        campo = h("select", { class: "entrada", "aria-label": `${linha.forma === "slack" ? "Canal" : "Chat"} do destino ${numero}`, onchange: (ev) => { linha.destino = ev.target.value; } },
+          h("option", { value: "" }, "Escolha"),
+          lista.map((item) => h("option", { value: item.destino, selected: item.destino === linha.destino }, item.rotulo)),
+        );
+      } else {
+        campo = h("p", { class: "texto-3" }, "A plataforma ainda não liberou nenhum destino desta forma.");
+      }
+      return h("div", { class: "campo" },
+        h("div", { class: "destino-do-envio", style: { display: "grid", gridTemplateColumns: "minmax(7rem, 9rem) minmax(0, 1fr) auto", gap: "8px", alignItems: "center" } },
+          h("select", {
+            class: "entrada", "aria-label": `Forma do destino ${numero}`,
+            onchange: (ev) => { Object.assign(linha, { forma: ev.target.value, destino: "", guardado: null, exibido: "" }); desenharEnvio(); },
+          }, FORMAS_DE_ENVIO.map((f) => h("option", { value: f.valor, selected: f.valor === linha.forma }, f.rotulo))),
+          campo,
+          h("button", { class: "botao fantasma pequeno", type: "button", "aria-label": `Remover o destino ${numero}`, onclick: () => { e.destinos.splice(indice, 1); desenharEnvio(); } }, "Remover"),
+        ),
+      );
     }
 
     function desenharEnvio() {
-      const forma = e.forma;
-      const lista = forma === "slack" ? estado.destinos.enviar_mensagem_slack : estado.destinos.enviar_aviso_telegram;
-      const emailGuardado = editando() && estado.original.envio?.destinos?.some((d) => d.ferramenta === "enviar_email");
-      const destinoGuardado = estado.original?.envio?.destinos?.find((d) => d.ferramenta === "enviar_email")?.destino_exibido;
-      const destino = forma === "email"
-        ? h("div", { class: "campo" },
-            h("label", { for: "envio-email" }, "Para qual endereço?"),
-            h("p", { class: "texto-3", id: "ajuda-envio-email" }, "O agente só consegue enviar para este endereço. Ele não vê o endereço: a plataforma o coloca na hora de enviar."),
-            h("input", {
-              class: "entrada", id: "envio-email", type: "email", autocomplete: "off", maxlength: 254, "aria-describedby": "ajuda-envio-email",
-              placeholder: emailGuardado && !e.destino ? `Mantido: ${destinoGuardado}` : "nome@exemplo.example", value: e.destino,
-              oninput: (ev) => { e.destino = ev.target.value; },
-            }),
-          )
-        : forma === "nenhum"
-          ? null
-          : h("div", { class: "campo" },
-              h("label", { for: "envio-lista" }, forma === "slack" ? "Em qual canal?" : "Em qual chat?"),
-              lista.length
-                ? h("select", { class: "entrada", id: "envio-lista", onchange: (ev) => { e.destino = ev.target.value; } },
-                    h("option", { value: "" }, "Escolha"),
-                    lista.map((item) => h("option", { value: item.destino, selected: item.destino === e.destino }, item.rotulo)),
-                  )
-                : h("p", { class: "texto-3" }, "A plataforma ainda não liberou nenhum destino desta forma."),
-            );
-      const como = forma === "nenhum"
+      const como = !e.destinos.length
         ? null
         : h("div", { class: "campo" },
             h("div", { class: "sugestoes" },
@@ -263,7 +288,7 @@ export function telaFormularioDeAutomacao({ automacaoId = null, consulta, ir }) 
             ),
             e.sozinho
               ? h("div", { class: "texto-3 ajuda-envio" },
-                  h("p", {}, "Sai sozinho só para o destino acima. O que tem CPF, cartão, telefone ou código de lojista (no e-mail) continua esperando você. Se o agente ler mensagens, e-mails ou documentos de terceiros durante a rodada, o envio também espera."),
+                  h("p", {}, "Sai sozinho só para os destinos acima, uma mensagem para cada um. O que tem CPF, cartão, telefone ou código de lojista (no e-mail) continua esperando você. Se o agente ler mensagens, e-mails ou documentos de terceiros durante a rodada, o envio também espera."),
                   h("label", { class: "conferencia-destinatario" },
                     h("input", { type: "checkbox", checked: e.terceiros, onchange: (ev) => { e.terceiros = ev.target.checked; } }),
                     "Enviar sozinho mesmo depois de o agente ler conteúdo de terceiros",
@@ -274,18 +299,15 @@ export function telaFormularioDeAutomacao({ automacaoId = null, consulta, ir }) 
           );
       blocoDoEnvio.replaceChildren(...[
         h("legend", {}, "Enviar o resultado para algum lugar?"),
-        h("div", { class: "sugestoes" }, FORMAS_DE_ENVIO.map((f) =>
-          h("label", { class: "chip-opcao" },
-            h("input", { type: "radio", name: "envio-forma", value: f.valor, checked: e.forma === f.valor, onchange: () => {
-              e.forma = f.valor;
-              e.destino = f.valor === estado.envioOriginal.forma ? estado.envioOriginal.destino : "";
-              desenharEnvio();
-            } }),
-            h("span", {}, f.rotulo),
-          ),
-        )),
-        avisoDeProntidao(),
-        destino,
+        h("p", { class: "texto-3 ajuda-envio" }, `Sem destino, o resultado fica só na conversa da automação. Dá para juntar e-mails, canais do Slack e chats do Telegram, até ${LIMITE_DE_DESTINOS}, sem repetir nenhum. O agente manda uma mensagem para cada um.`),
+        ...avisosDeProntidao(),
+        ...e.destinos.map(linhaDoDestino),
+        e.destinos.length < LIMITE_DE_DESTINOS
+          ? h("div", { class: "campo" },
+              h("button", { class: "botao pequeno", type: "button", "data-controle": "adicionar-destino", onclick: () => { e.destinos.push(destinoVazio()); desenharEnvio(); } },
+                e.destinos.length ? "Adicionar outro destino" : "Escolher para onde enviar"),
+            )
+          : null,
         como,
       ].filter(Boolean));
     }
@@ -321,14 +343,23 @@ export function telaFormularioDeAutomacao({ automacaoId = null, consulta, ir }) 
 
     /** A falha que dá para ver antes de enviar o pedido; a API confere tudo de novo. */
     function conferirEnvio() {
-      if (e.forma === "nenhum") return null;
-      if (e.forma === "email") {
-        const guardado = estado.envioOriginal.forma === "email";
-        if (!e.destino.trim() && !guardado) return "Digite o endereço de e-mail do envio.";
-        if (e.destino.trim() && !PADRAO_DE_EMAIL.test(e.destino.trim())) return "O endereço de e-mail do envio não parece certo. Use o formato nome@exemplo.example.";
-        return null;
+      const vistos = new Set();
+      for (const [indice, linha] of e.destinos.entries()) {
+        const numero = e.destinos.length > 1 ? ` ${indice + 1}` : "";
+        const digitado = linha.destino.trim();
+        if (linha.forma === "email") {
+          if (!digitado && linha.guardado === null) return `Digite o endereço de e-mail do destino${numero}.`;
+          if (digitado && !PADRAO_DE_EMAIL.test(digitado)) return `O endereço de e-mail do destino${numero} não parece certo. Use o formato nome@exemplo.example.`;
+        } else if (!digitado) {
+          return `Escolha ${linha.forma === "slack" ? "o canal" : "o chat"} do destino${numero}.`;
+        }
+        if (digitado) {
+          const chave = `${linha.forma}:${digitado.toLowerCase()}`;
+          if (vistos.has(chave)) return "Há um destino repetido na lista. Cada destino entra uma vez só.";
+          vistos.add(chave);
+        }
       }
-      return e.destino ? null : `Escolha ${e.forma === "slack" ? "o canal" : "o chat"} do envio.`;
+      return null;
     }
 
     async function salvar(testar) {
@@ -423,7 +454,7 @@ export function telaFormularioDeAutomacao({ automacaoId = null, consulta, ir }) 
         const { nome, agente_id, instrucao, frequencia, dias_semana, hora, data } = automacao;
         estado.original = automacao;
         estado.envioOriginal = envioDoFormulario(automacao.envio);
-        estado.valores = { nome, agente_id, instrucao, frequencia, dias_semana: dias_semana ?? [], hora, data: data ?? "", envio: { ...estado.envioOriginal } };
+        estado.valores = { nome, agente_id, instrucao, frequencia, dias_semana: dias_semana ?? [], hora, data: data ?? "", envio: structuredClone(estado.envioOriginal) };
       }
       estado.sugestao = sugestoes.find((s) => s.id === sugestaoId) ?? null;
       if (estado.sugestao) {

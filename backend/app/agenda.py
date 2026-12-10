@@ -16,7 +16,7 @@ DIAS_UTEIS = "dias_uteis"
 SEMANAL = "semanal"
 UMA_VEZ = "uma_vez"
 FREQUENCIAS = (DIARIA, DIAS_UTEIS, SEMANAL, UMA_VEZ)
-ANTECEDENCIA_MINIMA = timedelta(minutes=5)  # a execução única marcada para menos que isso à frente é recusada
+ANTECEDENCIA_MINIMA = timedelta(minutes=1)  # a execução única marcada para menos que isso à frente é recusada
 
 NOMES_DOS_DIAS = ("segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo")  # weekday(): 0 = segunda
 DIAS_DO_FIM_DE_SEMANA = (5, 6)
@@ -27,8 +27,9 @@ MENSAGEM_FREQUENCIA = "Escolha a frequência: todo dia, dias úteis, semanal ou 
 MENSAGEM_DIAS = "Escolha ao menos um dia da semana (de segunda a domingo)."
 MENSAGEM_HORA = "Informe a hora como HH:MM, por exemplo 09:00."
 MENSAGEM_DATA = "Informe o dia como AAAA-MM-DD, por exemplo 2026-12-15."
+_MINUTOS_DE_ANTECEDENCIA = int(ANTECEDENCIA_MINIMA.total_seconds() // 60)
 MENSAGEM_HORARIO_PASSADO = (
-    f"Esse horário já passou ou está a menos de {int(ANTECEDENCIA_MINIMA.total_seconds() // 60)} minutos. "
+    f"Esse horário já passou ou está a menos de {_MINUTOS_DE_ANTECEDENCIA} {'minuto' if _MINUTOS_DE_ANTECEDENCIA == 1 else 'minutos'}. "
     "Escolha um horário mais à frente."
 )
 

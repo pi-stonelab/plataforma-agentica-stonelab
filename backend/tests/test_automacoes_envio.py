@@ -25,8 +25,14 @@ from .apoio_automacoes import (
 from .test_automacoes_rotas import criar, pendencias, rodar_agora, ver
 
 DESTINO = "pedro@pessoal.example"
+OUTRO_DESTINO = "financeiro@pessoal.example"
 ENVIO_SOZINHO = {"sozinho": True, "liberar_texto_de_terceiros": False, "destinos": [{"ferramenta": "enviar_email", "destino": DESTINO}]}
 ENVIO_NA_FILA = {**ENVIO_SOZINHO, "sozinho": False}
+DOIS_EMAILS = [
+    {"ferramenta": "enviar_email", "destino": DESTINO},
+    {"ferramenta": "enviar_email", "destino": OUTRO_DESTINO},
+]
+ENVIO_COM_DOIS_EMAILS = {**ENVIO_SOZINHO, "destinos": DOIS_EMAILS}
 MARCADOR = envio_automatico.DESTINATARIO_DA_AUTOMACAO
 
 
@@ -49,6 +55,21 @@ def roteiro_resumo_por_email(corpo="Resumo da semana: três chamados abertos e n
         "PENSAMENTO: ler a ficha.\nLER: comunicacao/enviar_email",
         f"PENSAMENTO: montar o e-mail.\nUSAR: enviar_email | {argumentos}",
         "PENSAMENTO: avisar.\nFINAL: O resumo foi preparado para o envio.",
+    )
+
+
+def roteiro_resumo_para_dois_emails():
+    def email(marcador, assunto):
+        argumentos = json.dumps({"endereco": marcador, "assunto": assunto, "corpo": "Resumo da semana: três chamados abertos."})
+        return f"PENSAMENTO: montar o e-mail.\nUSAR: enviar_email | {argumentos}"
+
+    return (
+        "PENSAMENTO: ver áreas.\nLER: ",
+        "PENSAMENTO: comunicação.\nLER: comunicacao",
+        "PENSAMENTO: ler a ficha.\nLER: comunicacao/enviar_email",
+        email(envio_automatico.marcador_do_email(1), "Resumo semanal"),
+        email(envio_automatico.marcador_do_email(2), "Resumo para o financeiro"),
+        "PENSAMENTO: avisar.\nFINAL: Os resumos foram preparados para o envio.",
     )
 
 
@@ -85,6 +106,23 @@ def test_rodada_da_agenda_envia_sozinha_para_o_destino_fixado(banco, modelo_rote
         assert automacoes.pendencias_do_dono(sessao, ATENDENTE, None) == []
     [evento] = eventos(automacoes.ACAO_ENVIO_SOZINHO)
     assert (evento.id_usuario, evento.alvo) == (ATENDENTE, automacao_id)
+
+
+def test_rodada_da_agenda_envia_um_e_mail_para_cada_destino_fixado(banco, modelo_roteirizado, saidas):
+    automacao_id = automacao_com_envio(ENVIO_COM_DOIS_EMAILS)
+    modelo_roteirizado.roteiro(*roteiro_resumo_para_dois_emails())
+
+    execucao = rodar(modelo_roteirizado, automacao_id, automacoes.ORIGEM_AGENDA)
+
+    assert execucao.situacao == automacoes.CONCLUIDA
+    assert sorted(saidas) == sorted([DESTINO, OUTRO_DESTINO])
+    _, resposta = textos_da_conversa(execucao)
+    assert resposta[2].count("Enviado sozinho") == 2
+    assert DESTINO not in resposta[2] and OUTRO_DESTINO not in resposta[2]
+    assert len(eventos(automacoes.ACAO_ENVIO_SOZINHO)) == 2  # a auditoria grava um evento por envio
+    tudo_que_o_modelo_viu = json.dumps(modelo_roteirizado.chamadas, ensure_ascii=False)
+    assert envio_automatico.marcador_do_email(2) in tudo_que_o_modelo_viu
+    assert DESTINO not in tudo_que_o_modelo_viu and OUTRO_DESTINO not in tudo_que_o_modelo_viu
 
 
 def test_o_modelo_recebe_o_marcador_e_nunca_o_endereco(banco, modelo_roteirizado, saidas):
@@ -202,7 +240,7 @@ def test_a_prontidao_diz_o_que_ainda_nao_esta_ligado(ambiente, conectores, monke
 
 def test_a_instrucao_do_agente_leva_o_caminho_da_ficha_e_o_aviso_de_passos():
     envio = envio_automatico.EnvioDaExecucao(
-        destinos={"enviar_email": MARCADOR}, sozinho=False, liberar_texto_de_terceiros=False, inicio=0
+        destinos={"enviar_email": (MARCADOR,)}, sozinho=False, liberar_texto_de_terceiros=False, inicio=0
     )
 
     texto = envio_automatico.instrucao_para_o_agente(envio)
@@ -224,6 +262,62 @@ def test_a_api_devolve_o_canal_escolhido_para_o_formulario_marcar(ambiente, cone
     assert automacao["envio"]["destinos"] == [
         {"ferramenta": "enviar_mensagem_slack", "destino_exibido": "#plantao", "destino": "plantao"}
     ]
+
+
+def test_a_automacao_aceita_varios_destinos_da_mesma_forma_e_de_formas_diferentes(ambiente, conectores):
+    envio = {
+        "sozinho": False,
+        "liberar_texto_de_terceiros": False,
+        "destinos": [
+            *DOIS_EMAILS,
+            {"ferramenta": "enviar_mensagem_slack", "destino": "plantao"},
+            {"ferramenta": "enviar_mensagem_slack", "destino": "financeiro"},
+        ],
+    }
+
+    automacao = criar(ambiente, envio=envio)
+
+    saida = automacao["envio"]["destinos"]
+    assert [item["destino_exibido"] for item in saida[:2]] == ["p***@pessoal.example", "f***@pessoal.example"]
+    assert [item.get("destino") for item in saida] == [None, None, "plantao", "financeiro"]  # e-mail nunca sai inteiro
+    assert DESTINO not in json.dumps(ver(ambiente, automacao["id"])) and OUTRO_DESTINO not in json.dumps(automacao)
+    guardados = automacao_no_banco(automacao["id"]).envio["destinos"]
+    assert [item["destino"] for item in guardados] == [DESTINO, OUTRO_DESTINO, "plantao", "financeiro"]
+
+
+def test_editar_mantendo_so_o_segundo_e_mail_pela_posicao(ambiente):
+    automacao = criar(ambiente, envio={**ENVIO_COM_DOIS_EMAILS, "sozinho": False})
+
+    resposta = ambiente.cliente.patch(
+        f"/automacoes/{automacao['id']}",
+        json={"envio": {"sozinho": False, "destinos": [{"ferramenta": "enviar_email", "manter": 1}]}},
+        headers=cabecalho(ambiente),
+    )
+
+    assert resposta.status_code == 200, resposta.text
+    assert [item["destino"] for item in automacao_no_banco(automacao["id"]).envio["destinos"]] == [OUTRO_DESTINO]
+
+
+@pytest.mark.parametrize(
+    "destinos",
+    [
+        [{"ferramenta": "enviar_email"}],
+        [{"ferramenta": "enviar_email", "manter": 5}],
+        [{"ferramenta": "enviar_mensagem_slack", "manter": 0}],
+    ],
+    ids=["sem_posicao_com_dois_guardados", "posicao_inexistente", "posicao_de_outra_ferramenta"],
+)
+def test_destino_sem_valor_so_mantem_o_que_a_automacao_realmente_tem(ambiente, destinos):
+    automacao = criar(ambiente, envio={**ENVIO_COM_DOIS_EMAILS, "sozinho": False})
+
+    resposta = ambiente.cliente.patch(
+        f"/automacoes/{automacao['id']}",
+        json={"envio": {"sozinho": False, "destinos": destinos}},
+        headers=cabecalho(ambiente),
+    )
+
+    assert resposta.status_code == 422, resposta.text
+    assert len(automacao_no_banco(automacao["id"]).envio["destinos"]) == 2
 
 
 def test_a_api_nunca_devolve_o_endereco_inteiro(ambiente):
@@ -276,11 +370,18 @@ def test_o_envio_pode_ser_apagado_na_edicao(ambiente):
             "sozinho": False,
             "destinos": [
                 {"ferramenta": "enviar_email", "destino": DESTINO},
-                {"ferramenta": "enviar_email", "destino": "outro@pessoal.example"},
+                {"ferramenta": "enviar_email", "destino": DESTINO.upper()},
+            ],
+        },
+        {
+            "sozinho": False,
+            "destinos": [
+                {"ferramenta": "enviar_email", "destino": f"pessoa{numero}@pessoal.example"}
+                for numero in range(envio_automatico.LIMITE_DE_DESTINOS + 1)
             ],
         },
     ],
-    ids=["sozinho_sem_destino", "email_invalido", "canal_fora_da_lista", "ferramenta_que_nao_envia", "sem_endereco", "repetido"],
+    ids=["sozinho_sem_destino", "email_invalido", "canal_fora_da_lista", "ferramenta_que_nao_envia", "sem_endereco", "repetido", "mais_que_o_limite"],
 )
 def test_envio_invalido_na_criacao_e_recusado_sem_criar(ambiente, envio):
     resposta = ambiente.cliente.post(

@@ -34,13 +34,14 @@ MODO_MOCK = "mock"
 
 class DestinoDoEnvio(BaseModel):
     ferramenta: str
-    destino: str | None = None  # vazio: mantém o destino que a automação já tem para esta forma de envio
+    destino: str | None = None  # vazio: mantém o destino que a automação já tem (o da `manter`, ou o único desta forma)
+    manter: int | None = Field(default=None, ge=0)  # posição, na lista guardada, do destino a manter
 
 
 class EnvioDaAutomacao(BaseModel):
     sozinho: bool = False
     liberar_texto_de_terceiros: bool = False
-    destinos: list[DestinoDoEnvio] = Field(default_factory=list, max_length=3)
+    destinos: list[DestinoDoEnvio] = Field(default_factory=list, max_length=envio_automatico.LIMITE_DE_DESTINOS)
 
 
 class NovaAutomacao(BaseModel):

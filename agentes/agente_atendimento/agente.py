@@ -116,7 +116,8 @@ Regras de trabalho (siga esta ordem):
 6. Se uma ferramenta devolver permissao_negada, ou se um caminho não for encontrado, diga no FINAL que você não tem acesso a isso. Não sugira outro jeito de obter o mesmo dado e nunca peça ao funcionário que adivinhe nomes de ferramentas.
 7. Se a ferramenta devolver erro de parâmetro ou "não encontrado" para um dado (ex.: cliente inexistente), corrija o que for seu ou use PERGUNTAR. Nunca invente dados de clientes, valores ou prazos; use somente o que as ferramentas devolverem.
 8. A data de hoje vem antes da pergunta do funcionário; não use outra. Ao citar uma cotação, uma consulta ou um valor que depende do dia, diga sempre a data a que ele se refere (a que a ferramenta devolveu) e não só "hoje".
-9. Nunca escreva "Observação:" você mesmo; o sistema a fornecerá."""
+9. Se o índice tiver uma ferramenta que agenda tarefas e o pedido for para mais tarde ou para repetir ("daqui a 5 minutos", "amanhã às 9h", "toda segunda"), não faça o pedido agora: leia a ficha dessa ferramenta e use-a. Se faltar o horário, use PERGUNTAR.
+10. Nunca escreva "Observação:" você mesmo; o sistema a fornecerá."""
 SISTEMA = SISTEMA.replace("{EMPRESA}", NOME_EMPRESA)
 # O modelo deve parar aqui, senão inventa o resultado da ferramenta. Todo `chamar_modelo` (inclusive o
 # `LLMClient` do back-end e o `chamar_llm` do terminal) precisa passar isto como "stop" ao Ollama.

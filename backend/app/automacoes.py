@@ -7,6 +7,7 @@ Este módulo não importa `rotas/conversas.py`: é o chat que chama `atualizar_e
 import logging
 import re
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
 
 from ferramentas import catalogo, confirmacoes, envio_automatico, mascara
@@ -81,7 +82,6 @@ MENSAGEM_QUANDO_VAZIO = "Diga quando a automação deve rodar."
 MENSAGEM_QUANDO_LONGO = f"O quando pode ter até {LIMITE_DO_QUANDO} caracteres."
 MENSAGEM_LIMITE_DE_ATIVAS = f"Você já tem {LIMITE_DE_ATIVAS} automações ativas. Pause uma para ativar outra."
 MENSAGEM_ENVIO_SEM_DESTINO = "Escolha para onde enviar: um e-mail, um canal do Slack ou um chat do Telegram."
-MENSAGEM_DESTINO_REPETIDO = "Use um destino só para cada forma de envio."
 MENSAGEM_ENVIO_SEM_FORMA = "Diga para onde o envio vai: e-mail, Slack ou Telegram."
 
 # Vai depois do prompt do agente (o motor não muda): a execução é agendada e ninguém está olhando agora.
@@ -135,25 +135,28 @@ def validar_agenda(frequencia, dias_semana, hora, data=None) -> tuple[str, list[
 def validar_envio(envio: dict | None, atual: dict | None = None) -> dict | None:
     """O envio da automação pronto para guardar (`{sozinho, liberar_texto_de_terceiros, destinos}`), ou None se ela não
     fixa destino nenhum. Cada destino sai validado: e-mail bem formado, canal e chat da lista que a plataforma libera.
+    A lista aceita vários destinos, também da mesma forma, sem repetir nenhum e até `envio_automatico.LIMITE_DE_DESTINOS`.
 
-    Um destino sem valor, de uma forma que a automação já tem (`atual`), mantém o que está guardado: a API nunca
-    devolve o endereço inteiro, então quem edita não o reenvia. Enviar sozinho sem destino é recusado."""
+    Um destino sem valor mantém o que a automação já tem (`atual`): a API nunca devolve o endereço inteiro, então quem
+    edita não o reenvia. `manter` é a posição do destino na lista guardada; sem ela, vale o único da mesma forma.
+    Enviar sozinho sem destino é recusado."""
     if not envio:
         return None
-    guardados = {item["ferramenta"]: item["destino"] for item in (atual or {}).get("destinos") or ()}
-    destinos, formas = [], set()
+    guardados = (atual or {}).get("destinos") or ()
+    destinos = []
     for item in envio.get("destinos") or ():
         ferramenta = item.get("ferramenta")
-        if ferramenta in formas:
-            raise AutomacaoInvalida(MENSAGEM_DESTINO_REPETIDO)
-        formas.add(ferramenta)
-        valor = item.get("destino") or guardados.get(ferramenta)
+        valor = item.get("destino") or _destino_guardado(guardados, ferramenta, item.get("manter"))
         if not valor:
             raise AutomacaoInvalida(MENSAGEM_ENVIO_SEM_DESTINO)
         try:
             destinos.append({"ferramenta": ferramenta, "destino": envio_automatico.validar_destino(ferramenta, valor)})
         except envio_automatico.DestinoInvalido as erro:
             raise AutomacaoInvalida(erro.mensagem) from None
+    try:
+        envio_automatico.exigir_lista_valida(destinos)
+    except envio_automatico.DestinoInvalido as erro:
+        raise AutomacaoInvalida(erro.mensagem) from None
     sozinho = bool(envio.get("sozinho"))
     if not destinos:
         if sozinho:
@@ -164,6 +167,16 @@ def validar_envio(envio: dict | None, atual: dict | None = None) -> dict | None:
         "liberar_texto_de_terceiros": sozinho and bool(envio.get("liberar_texto_de_terceiros")),
         "destinos": destinos,
     }
+
+
+def _destino_guardado(guardados: Sequence[dict], ferramenta: str | None, posicao: int | None) -> str | None:
+    """O destino que a automação já tem: o da `posicao` na lista guardada (se for da mesma ferramenta) ou, sem posição,
+    o único guardado da `ferramenta`."""
+    if posicao is not None:
+        item = guardados[posicao] if 0 <= posicao < len(guardados) else None
+        return item["destino"] if item and item["ferramenta"] == ferramenta else None
+    da_ferramenta = [item["destino"] for item in guardados if item["ferramenta"] == ferramenta]
+    return da_ferramenta[0] if len(da_ferramenta) == 1 else None
 
 
 def envio_saida(envio: dict | None) -> dict | None:
@@ -193,7 +206,7 @@ def envio_da_automacao(automacao: models.Automacao) -> envio_automatico.EnvioDaE
     if not envio:
         return None
     return envio_automatico.EnvioDaExecucao(
-        destinos={item["ferramenta"]: item["destino"] for item in envio["destinos"]},
+        destinos=envio_automatico.agrupar_destinos(envio["destinos"]),
         sozinho=bool(envio["sozinho"]),
         liberar_texto_de_terceiros=bool(envio["liberar_texto_de_terceiros"]),
     )
