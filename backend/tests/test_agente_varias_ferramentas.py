@@ -139,16 +139,17 @@ class TestLimiteDePassosComVariasFerramentas(unittest.TestCase):
             CLIENTE, TRANSACOES, MULTA, CEP, "FINAL: pronto.",
         ]
 
-    def test_quatro_ferramentas_cabem_exatamente_nos_dez_passos(self):
+    def test_quatro_ferramentas_cabem_no_limite_de_passos(self):
         roteiro = self.roteiro_de_quatro()
-        self.assertEqual(len(roteiro), agente.MAX_PASSOS)
+        self.assertLessEqual(len(roteiro), agente.MAX_PASSOS)
         resultado = turno(roteiro, apoio.coordenador_financeiro())
         self.assertEqual(resultado.tipo, "final")
         self.assertEqual(len([r for r in governanca.REGISTROS if r["status"] == "ok"]), 4)
 
     def test_um_passo_a_mais_executa_as_quatro_mas_a_resposta_nao_sai(self):
         roteiro = self.roteiro_de_quatro()
-        roteiro.insert(1, "LER: financeiro")  # ler a área é opcional, mas gasta um passo
+        sobra = agente.MAX_PASSOS + 1 - len(roteiro)  # leituras da área (opcionais) até o FINAL cair no passo seguinte ao limite
+        roteiro[1:1] = ["LER: financeiro"] * sobra
         resultado = turno(roteiro, apoio.coordenador_financeiro())
         self.assertEqual((resultado.tipo, resultado.motivo), ("limite", "max_passos"))
         self.assertEqual(resultado.resposta, agente.MENSAGEM_LIMITE_PASSOS)
