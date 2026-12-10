@@ -31,7 +31,7 @@ Na subida, o que ficou "rodando" de uma API que caiu vira `falhou` com `motivo =
 - prévia pendente ou pergunta do agente: `aguardando_voce`;
 - resposta que começa com "SEM NOVIDADES": `sem_novidades`;
 - outra resposta final: `concluida`;
-- turno que bateu no limite (passos, repetição, tempo ou modelo fora do ar): `falhou`, com o motivo do turno. O limite de passos da automação é `AUTOMACOES_MAX_PASSOS` (15 por padrão, até 20, passado ao motor em `contexto["max_passos"]`); o chat não passa nada e segue em 10 (KAN-38). Com 10, uma rodada real com o Qwen parou em `max_passos`;
+- turno que bateu no limite (passos, repetição, tempo ou modelo fora do ar): `falhou`, com o motivo do turno. O limite de passos da automação é `AUTOMACOES_MAX_PASSOS` (o mesmo do chat, 50 por padrão e também o teto, passado ao motor em `contexto["max_passos"]`); o chat não passa nada e segue em `MAX_PASSOS` (50; a KAN-38 previa 10). Com 10, uma rodada real com o Qwen parou em `max_passos`;
 - dono sem acesso: `negada`;
 - erro inesperado: `falhou` com `motivo = "erro_interno"`. Diretório de funcionários fora do ar (`diretorio_indisponivel`) e uso do modelo que não pôde ser gravado (`registro_de_uso`) também são falhas.
 

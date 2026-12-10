@@ -317,19 +317,19 @@ class TestLimitesKan38(unittest.TestCase):
     def setUp(self):
         apoio.limpar()
 
-    def test_dez_passos_e_o_teto(self):
-        self.assertEqual(agente.MAX_PASSOS, 10)
+    def test_cinquenta_passos_e_o_teto(self):
+        self.assertEqual(agente.MAX_PASSOS, 50)
         chamadas = []
         resultado = agente.rodar_turno(
             "p", apoio.coordenador_financeiro(), apoio.AGENTE_COMPLETO, lambda sistema, p: chamadas.append(p) or "LER:"
         )
         self.assertEqual((resultado.tipo, resultado.motivo), ("limite", "max_passos"))
-        self.assertEqual(len(chamadas), 10)
-        self.assertEqual(len(resultado.trajetoria), 10)
+        self.assertEqual(len(chamadas), 50)
+        self.assertEqual(len(resultado.trajetoria), 50)
         self.assertIn("Não consegui concluir", resultado.resposta)
 
     def test_formato_invalido_tambem_gasta_passo(self):
-        resultado = turno(["blá"] * 10, apoio.coordenador_financeiro())
+        resultado = turno(["blá"] * agente.MAX_PASSOS, apoio.coordenador_financeiro())
         self.assertEqual(resultado.motivo, "max_passos")
 
     def test_mesma_ferramenta_e_argumentos_tres_vezes_para(self):
@@ -421,7 +421,7 @@ class TestLimiteDeTempo(RegistroDeLogs):
         self.assertEqual(len(resultado.trajetoria), 3)  # 2 passos de 50 s e o 3º, que passou de 120 s
 
     def test_o_motivo_de_tempo_nao_se_confunde_com_o_de_passos(self):
-        resultado = self.rodar(["LER:"] * 10, segundos_por_chamada=1)
+        resultado = self.rodar(["LER:"] * agente.MAX_PASSOS, segundos_por_chamada=1)
         self.assertEqual(resultado.motivo, "max_passos")
 
     def test_prazo_de_contexto_vale_no_lugar_do_padrao(self):
@@ -531,7 +531,7 @@ class TestLimitacoesConhecidas(unittest.TestCase):
     def test_alternar_duas_chamadas_nao_aciona_a_regra_de_repeticao(self):
         """KAN-69 A-11 (aceita): só o teto de passos para o laço A, B, A, B."""
         outra = 'USAR: calcular_multa_atraso | {"valor_fatura": 2000, "dias_atraso": 30}'
-        linhas = INDICE + [LER_MULTA] + [MULTA, outra] * 4
+        linhas = INDICE + [LER_MULTA] + [MULTA, outra] * (agente.MAX_PASSOS // 2)
         resultado = turno(linhas, apoio.coordenador_financeiro())
         self.assertEqual(resultado.motivo, "max_passos")
 

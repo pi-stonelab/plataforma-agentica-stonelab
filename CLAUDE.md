@@ -42,7 +42,7 @@ Interface ──REST──► API e login ─► Permissões ─► Orquestrador
 - **`governanca.adicionar_destino(funcao)`**: recebe cada registro de chamada (só metadados). O back-end liga aqui a gravação em `execucoes_ferramenta`. Se algum destino falhar, a ferramenta não responde (falha fechada, O9).
 - **`governanca.Usuario(id_usuario, nivel, area, carteiras, cargo)`**: o back-end monta este objeto por `governanca.usuario_do_cargo(id_usuario, cargo, carteiras)`, com cargo e carteiras do diretório do mock, e entrega ao agente. Nunca com dado da requisição.
 - **`dados_sinteticos.py`**: fachada do banco do mock (`buscar_funcionario`, `buscar_cliente`, `buscar_transacoes`, `buscar_liquidacoes`, `buscar_chamados`...). Lê por `mock/consultas.py`. Os dados vivem no banco de `mock/` (`MOCK_DATABASE_URL`), não nas tabelas da plataforma.
-- **`rodar_turno(pergunta, usuario, ferramentas_do_agente, chamar_modelo, historico, estado, contexto, prompt_sistema)`**: um turno, de até `MAX_PASSOS = 10` passos e 300 s, protocolo em texto `LER / USAR / PERGUNTAR / FINAL`. Devolve um `Turno(resposta, tipo, trajetoria, estado, motivo)`. A `trajetoria` é o **rastro** pedido na KAN-60. O `LLMClient` entra pelo parâmetro `chamar_modelo(prompt_sistema, prompt)`. O `agente(...)` antigo, que devolve `(resposta, trajetoria)`, ficou para testes e terminal. Detalhes em `agentes/CLAUDE.md`.
+- **`rodar_turno(pergunta, usuario, ferramentas_do_agente, chamar_modelo, historico, estado, contexto, prompt_sistema)`**: um turno, de até `MAX_PASSOS = 50` passos e 300 s, protocolo em texto `LER / USAR / PERGUNTAR / FINAL`. Devolve um `Turno(resposta, tipo, trajetoria, estado, motivo)`. A `trajetoria` é o **rastro** pedido na KAN-60. O `LLMClient` entra pelo parâmetro `chamar_modelo(prompt_sistema, prompt)`. O `agente(...)` antigo, que devolve `(resposta, trajetoria)`, ficou para testes e terminal. Detalhes em `agentes/CLAUDE.md`.
 
 ### Ajustes pedidos às outras frentes (situação atual)
 - **Frente 3 (agente), feitos:** (a) `PERGUNTAR` devolve a pergunta e encerra o turno, sem `input()`; (b) lista de ferramentas e histórico entram por parâmetro; (c) `BASE_URL` e `MODELO` saíram do motor (o terminal lê `LLM_URL` e `LLM_MODELO` do `.env`); (d) `print` virou log sem conteúdo.
@@ -215,7 +215,7 @@ GET  /auditoria                  → trilha de acesso (só Auditor)
 2. API valida o token e busca o usuário no banco → monta `seguranca.Usuario` (camada 1) e `governanca.Usuario` (camada 2).
 3. Permissões conferem acesso ao agente com `@exige_permissao(Acao.EXECUTAR)` numa `Plataforma` criada para este pedido (primeira checagem). Negado → 403.
 4. Orquestrador carrega o agente (ferramentas permitidas), o histórico e o estado da conversa, e chama `rodar_turno(...)` com `chamar_modelo = LLMClient`.
-5. O agente lê/usa ferramentas pelo catálogo, que reconfere permissão (segunda checagem) e o lojista (carteira, janela). Máximo de 10 passos e 300 s por turno (`TURNO_SEGUNDOS` troca).
+5. O agente lê/usa ferramentas pelo catálogo, que reconfere permissão (segunda checagem) e o lojista (carteira, janela). Máximo de 50 passos e 300 s por turno (`TURNO_SEGUNDOS` troca).
 6. Back-end grava mensagem, rastro, execuções e uso do modelo e responde.
 
 ## Como as quatro pastas se encaixam

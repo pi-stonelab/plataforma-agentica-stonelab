@@ -894,7 +894,9 @@ def test_custo_por_uso_cobra_a_entrada_e_a_saida_de_cada_passo():
     """Cada passo tem 3.000 tokens de entrada (R$ 5 por milhão) e 100 de saída (R$ 25 por milhão): R$ 0,0175."""
     assert criacao.passos_por_uso(5) == 9
     assert criacao.custo_por_uso(5) == pytest.approx(9 * 0.0175)
-    assert criacao.custo_por_uso(6) == criacao.custo_por_uso(40) == pytest.approx(10 * 0.0175)
+    assert criacao.custo_por_uso(6) == pytest.approx(10 * 0.0175)
+    assert criacao.passos_por_uso(1000) == criacao.MAX_PASSOS  # o teto do motor
+    assert criacao.passos_por_uso(criacao.MAXIMO_NA_FICHA) == criacao.PASSOS_SEM_FERRAMENTA + criacao.MAXIMO_NA_FICHA
 
 
 def test_caractere_de_controle_tambem_sai_do_texto_da_automacao(ambiente):
